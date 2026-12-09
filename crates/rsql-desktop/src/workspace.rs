@@ -34,6 +34,7 @@ mod terminal_tabs;
 pub(crate) mod theme;
 mod toast;
 mod updates;
+mod vim;
 mod workspaces;
 use crate::runtime::Session;
 use gpui_kit::{
@@ -59,6 +60,7 @@ actions!(
         CloseTab,
         ToggleSplit,
         ToggleTheme,
+        ToggleVim,
         RunStatement,
         RunScript,
         ExplainStatement,
@@ -78,6 +80,7 @@ struct LiveEditor {
     result_updates: Option<Task<()>>,
     expansion: explain_panel::Expansion,
     state: Entity<EditorState>,
+    vim: rsql_desktop::vim::Vim,
     _observe: Subscription,
     controls: execution::Controls,
     language: editor_services::Services,
@@ -112,6 +115,8 @@ pub struct Workspace {
     saving_query: bool,
     _storage_status: Task<()>,
     _composition_shortcuts: Subscription,
+    vim_register: Option<rsql_desktop::vim::Register>,
+    _vim_keys: Subscription,
 }
 
 struct PreparedEditorText {
@@ -169,6 +174,8 @@ impl Workspace {
             field_cache: Default::default(),
             _storage_status: storage_status,
             _composition_shortcuts: Self::protect_composition(window, cx),
+            vim_register: None,
+            _vim_keys: Self::vim_keys(window, cx),
             resize_origin: Default::default(),
             sidebar_width: 280.,
             editor_fraction: 0.5,
@@ -348,6 +355,7 @@ impl Workspace {
             let observed_owner = owner.clone();
             let mut observed_text = state.read(cx).text().clone();
             let observe = cx.observe_in(&state, window, move |view, editor, window, cx| {
+                view.vim_sync(&observed_owner, cx);
                 let state = editor.read(cx);
                 let selection = state.selected_range();
                 let reversed = state.is_selection_reversed();
@@ -383,6 +391,7 @@ impl Workspace {
                 owner,
                 LiveEditor {
                     state,
+                    vim: Default::default(),
                     _observe: observe,
                     expansion: Default::default(),
                     history: None,
@@ -509,6 +518,7 @@ impl Render for Workspace {
             .on_action(Self::shell_action::<ToggleTheme>(cx, |this, w, cx| {
                 this.toggle_theme(w, cx)
             }))
+            .on_action(Self::shell_action::<ToggleVim>(cx, Self::toggle_vim))
             .on_action(Self::shell_action::<RunStatement>(cx, |v, w, cx| {
                 v.keyboard_run(execution::Action::Run, w, cx)
             }))

@@ -139,6 +139,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::action("Close Tab", CloseTab),
             MenuItem::action("Toggle Split", ToggleSplit),
             MenuItem::action("Toggle Theme", ToggleTheme),
+            MenuItem::action("Toggle Vim Mode", ToggleVim),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),

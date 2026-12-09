@@ -4,7 +4,7 @@ use crate::{
     runtime::Session,
     workspace::{
         CloseTab, FindReferences, FocusEditor, NewQuery, NextTab, OpenTerminal, TogglePalette,
-        ToggleSplit, ToggleTheme, Workspace,
+        ToggleSplit, ToggleTheme, ToggleVim, Workspace,
     },
 };
 use gpui_kit::{

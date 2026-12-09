@@ -343,6 +343,7 @@ pub struct Documents {
     pub tabs: Vec<Tab>,
     pub selected: Option<usize>,
     pub theme: Appearance,
+    pub vim: bool,
 }
 
 impl Default for Documents {
@@ -351,6 +352,7 @@ impl Default for Documents {
             tabs: vec![],
             selected: None,
             theme: Appearance::Light,
+            vim: false,
         };
         docs.open(Kind::Query, None);
         docs

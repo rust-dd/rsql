@@ -527,6 +527,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) show_whitespaces: bool,
     /// This flag tells the renderer to prefer the end of the current visual line.
     pub(crate) cursor_line_end_affinity: bool,
+    pub(crate) block_caret: bool,
+    pub(super) text_input_enabled: bool,
     pub(super) pattern: Option<regex::Regex>,
     pub(super) validate: Option<Box<dyn Fn(&str, &mut App) -> bool + 'static>>,
     /// The step strategy for [`super::NumberInput`] to increment/decrement.
@@ -1074,8 +1076,23 @@ impl<M: InputModeKind> InputBaseState<M> {
             _subscriptions,
             _pending_update: false,
             cursor_line_end_affinity: false,
+            block_caret: false,
+            text_input_enabled: true,
             auto_scroll: AutoScroll::default(),
         }
+    }
+
+    /// Draw the caret as a block over the next character, as a modal editor's command mode does.
+    pub fn set_block_caret(&mut self, block: bool, cx: &mut Context<Self>) {
+        if self.block_caret != block {
+            self.block_caret = block;
+            cx.notify();
+        }
+    }
+
+    /// When disabled, printable keys reach key handlers before an IME can compose them.
+    pub fn set_text_input_enabled(&mut self, enabled: bool) {
+        self.text_input_enabled = enabled;
     }
 
     /// Sets whether the context menu that shows on right-click is enabled.
@@ -4753,6 +4770,10 @@ impl<M: InputModeKind> InputBaseState<M> {
 }
 
 impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.text_input_enabled
+    }
+
     fn text_for_range(
         &mut self,
         range_utf16: Range<usize>,

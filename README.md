@@ -40,6 +40,7 @@ Expand the sidebar to browse schemas and tables. Use the command palette to find
 ### Write and organize SQL
 
 - **Schema-aware completion:** native SQL editor with suggestions for schemas, tables, views, columns, functions and table aliases, plus SQL snippets and formatting.
+- **Vim mode:** optional modal editing in the SQL editor with Normal, Insert and Visual modes, counts, operators and text objects. Turn it on from **View → Toggle Vim Mode** or the command palette.
 - **Tabs and split view:** work on several queries, compare queries side by side, and save workspaces for later.
 - **Saved queries and history:** keep queries for reuse and browse the last 500 executions in the current session.
 - **Execution controls:** cancel a running query or set a statement timeout per tab. Scripts can contain multiple statements; the last result set is displayed.

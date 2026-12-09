@@ -16,6 +16,8 @@ pub const FILENAME: &str = "workspace.json";
 struct Snapshot<'a> {
     version: u32,
     theme: Appearance,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    vim: bool,
     tabs: Vec<&'a Tab>,
     selected_id: Option<&'a str>,
     selected_index: Option<usize>,
@@ -38,6 +40,7 @@ pub fn encode(docs: &Documents) -> io::Result<Vec<u8>> {
     Ok(serde_json::to_vec(&Snapshot {
         version: 1,
         theme: docs.theme,
+        vim: docs.vim,
         tabs,
         selected_id,
         selected_index,
@@ -93,6 +96,7 @@ fn decode(bytes: &[u8]) -> io::Result<Documents> {
         tabs,
         selected,
         theme,
+        vim: record["vim"].as_bool().unwrap_or_default(),
     })
 }
 

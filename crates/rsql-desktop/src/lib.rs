@@ -21,3 +21,4 @@ pub mod terminal;
 pub mod terminal_view;
 pub mod tiles;
 pub mod update;
+pub mod vim;
