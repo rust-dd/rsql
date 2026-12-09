@@ -1105,15 +1105,28 @@ impl<M: InputModeKind> TextElement<M> {
             // Apply the final horizontal offset to every caret after cursor-follow and
             // deferred scrolling have been resolved, regardless of selection order.
             let cursor_x = bounds.left() + cursor_pos.x + line_number_width;
+            let block = state.block_caret && selected_range.start == selected_range.end;
+            let width = if block {
+                let next = state
+                    .text
+                    .char_at(cursor)
+                    .filter(|c| *c != '\n')
+                    .map(|c| caret_for(cursor_row, cursor + c.len_utf8(), false))
+                    .filter(|next| next.y == cursor_pos.y && next.x > cursor_pos.x);
+                next.map_or(cursor_height / 2., |next| next.x - cursor_pos.x)
+            } else {
+                CURSOR_WIDTH
+            };
             cursor_infos.push(CursorRenderInfo {
                 bounds: Bounds::new(
                     point(
                         cursor_x,
                         bounds.top() + cursor_pos.y + ((line_height - cursor_height) / 2.),
                     ),
-                    size(CURSOR_WIDTH, cursor_height),
+                    size(width, cursor_height),
                 ),
                 is_active,
+                block,
             });
         }
 
@@ -3089,6 +3102,7 @@ impl<M: InputModeKind> TextElement<M> {
 struct CursorRenderInfo {
     bounds: Bounds<Pixels>,
     is_active: bool,
+    block: bool,
 }
 
 struct LineNumber {
@@ -3149,6 +3163,7 @@ impl PrepaintState {
                 CursorRenderInfo {
                     bounds,
                     is_active: info.is_active,
+                    block: info.block,
                 }
             })
             .collect()
@@ -4324,9 +4339,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
         // Paint blinking cursors (shared blink state for all carets)
         if focused && show_cursor {
             for cursor_info in prepaint.cursor_infos_with_scroll() {
+                // A translucent block keeps the character under it readable.
+                let color = if cursor_info.block {
+                    editor_style.caret.opacity(0.45)
+                } else {
+                    editor_style.caret
+                };
                 window.paint_quad(fill(
                     snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
-                    editor_style.caret,
+                    color,
                 ));
             }
         }

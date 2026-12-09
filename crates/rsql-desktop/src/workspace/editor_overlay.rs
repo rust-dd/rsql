@@ -224,6 +224,10 @@ impl Workspace {
         true
     }
 
+    pub(super) fn dismiss_language_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.editor_command(Command::Escape, w, cx);
+    }
+
     fn command_listener<A>(
         &self,
         command: Command,
@@ -264,9 +268,11 @@ impl Workspace {
             });
         let paint = theme::editor::local_paint(cx.theme().mode.is_dark());
         let preview = menu.and_then(|menu| menu.preview(state.read(cx), cx));
+        let vim = self.vim_mode(side);
         state.update(cx, |state, cx| {
             state.set_editor_paint(Some(paint));
             state.set_inline_preview(preview, cx);
+            vim::set_caret(state, vim, cx);
         });
         div()
             .relative()
@@ -298,5 +304,6 @@ impl Workspace {
                     ),
             )
             .children(menu.map(|menu| self.language_menu(state.read(cx), menu, cx)))
+            .children(vim.map(|mode| Self::vim_badge(mode, cx)))
     }
 }

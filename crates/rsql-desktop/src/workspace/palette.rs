@@ -73,6 +73,7 @@ enum Command {
     Close,
     Updates,
     Theme,
+    Vim,
 }
 
 fn execution_side(action: execution::Action, focused: Side) -> Side {
@@ -282,6 +283,7 @@ impl Workspace {
             }),
             Updates => self.check_for_updates(),
             Theme => self.toggle_theme(w, cx),
+            Vim => self.toggle_vim(w, cx),
         }
     }
 }

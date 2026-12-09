@@ -199,6 +199,7 @@ pub(super) fn content(
             None,
             None,
         ),
+        Command::Vim => (IconName::Code, None, None),
         Command::Named(_) => (IconName::RefreshCw, None, None),
         Command::Updates => (IconName::Download, None, Some("App")),
         Command::Page(_) => (IconName::FolderOpen, None, None),

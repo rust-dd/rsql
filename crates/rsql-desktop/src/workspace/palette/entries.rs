@@ -78,6 +78,15 @@ impl Workspace {
                 .into(),
                 Theme,
             ));
+            rows.push((
+                if docs.vim {
+                    "Disable Vim Mode"
+                } else {
+                    "Enable Vim Mode"
+                }
+                .into(),
+                Vim,
+            ));
             rows.push(("Check for Updates".into(), Updates));
             if let Some(id) = p.clear_target
                 && self.can_clear_pin(id)
@@ -188,6 +197,7 @@ impl Workspace {
             label.to_lowercase().contains(&filter)
                 || match command {
                     Theme => matches_search(&filter, &[label, "toggle theme dark light"]),
+                    Vim => matches_search(&filter, &[label, "toggle vim modal keys"]),
                     Execute(execution::Action::Run) => {
                         matches_search(&filter, &[label, "execute query"])
                     }

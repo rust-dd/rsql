@@ -102,6 +102,7 @@ pub fn convert_legacy(
             tabs,
             selected,
             theme,
+            vim: false,
         },
         discarded_tabs: state.discarded,
     })
