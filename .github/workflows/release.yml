@@ -302,6 +302,11 @@ jobs:
           APPIMAGETOOL_SIGN_PASSPHRASE: ${{ secrets.APPIMAGETOOL_SIGN_PASSPHRASE }}
           TAURI_SIGNING_RPM_KEY_PASSPHRASE: ${{ secrets.TAURI_SIGNING_RPM_KEY_PASSPHRASE }}
         run: |
+          # cargo-packager gives its own AppRun download mode 0764, which appimagetool now rejects; it reuses a cached copy as is.
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          curl -fsSL -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$tools/AppRun-x86_64"
           (cd crates/rsql-desktop && cargo packager --config "$(cat "$RUNNER_TEMP/packager.json")" --formats deb,appimage)
           mv "$PACKAGES"/*.deb "$PACKAGES"/*.AppImage "$DIST/"
 
