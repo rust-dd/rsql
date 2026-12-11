@@ -59,6 +59,7 @@ pub fn single_relation(sql: &str) -> Option<String> {
         || !s.projection.iter().all(|p| match p {
             SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias{expr:e,..}=>scalar(e),
             SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_,_)=>true,
+            SelectItem::ExprWithAliases{..}=>false,
         })
         || q.order_by.as_ref().is_some_and(|o| !matches!(&o.kind,OrderByKind::Expressions(es) if es.iter().all(|e|scalar(&e.expr))))
         || q.limit_clause.as_ref().is_some_and(|l| !matches!(l,LimitClause::LimitOffset{limit,offset,limit_by} if limit_by.is_empty() && limit.as_ref().is_none_or(scalar) && offset.as_ref().is_none_or(|o|scalar(&o.value))))
