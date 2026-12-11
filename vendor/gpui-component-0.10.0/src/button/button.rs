@@ -218,6 +218,7 @@ pub struct Button {
     dropdown_caret: bool,
     hover_group: Option<SharedString>,
     hover_group_held: bool,
+    hover_style: StyleRefinement,
     size: Size,
     content_style: StyleRefinement,
     icon_size: Option<Size>,
@@ -289,6 +290,7 @@ impl Button {
             dropdown_caret: false,
             hover_group: None,
             hover_group_held: false,
+            hover_style: StyleRefinement::default(),
             tab_index: 0,
             tab_stop: true,
         }
@@ -617,6 +619,12 @@ impl InteractiveElement for Button {
     fn interactivity(&mut self) -> &mut Interactivity {
         self.base.interactivity()
     }
+
+    /// Kept apart from `base` so `render` can layer it over the variant's hover style.
+    fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.hover_style = f(StyleRefinement::default());
+        self
+    }
 }
 
 impl RenderOnce for Button {
@@ -631,6 +639,7 @@ impl RenderOnce for Button {
         let tooltip_show_delay = self.tooltip_show_delay;
         let hover_group = self.hover_group;
         let hover_group_held = self.hover_group_held;
+        let instance_hover = self.hover_style;
         let (border_corners, border_edges) =
             super::logical_corners_edges(self.border_corners, self.border_edges, cx);
         let mut base = self.base;
@@ -752,12 +761,13 @@ impl RenderOnce for Button {
                 // hover state while one is present. If a selected button skipped it,
                 // the stale state would keep hover colors after unselecting.
                 if !interactive || selected {
-                    return this;
+                    return this.refine_style(&instance_hover);
                 }
                 let hover_style = style.hovered(self.outline, cx);
                 this.bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg)
+                    .refine_style(&instance_hover)
             })
             .line_height(relative(1.25))
             .refine_style(&instance_style);
