@@ -4,9 +4,16 @@ use icu_collator::{
 };
 use icu_locale_core::Locale;
 use percent_encoding::percent_decode_str;
+use rsql_core::{
+    capabilities::Capabilities,
+    dialect::{Dialect, GENERIC},
+};
 use std::collections::BTreeMap;
 use url::Url;
 use uuid::Uuid;
+
+/// The driver of a profile that names none, and of new profiles.
+const DEFAULT_DRIVER: &str = "PGSQL";
 
 const MODES: [&str; 5] = ["disable", "prefer", "require", "verify-ca", "verify-full"];
 
@@ -53,7 +60,7 @@ impl ConnectionProfile {
         let at = |i: usize, fallback: &str| row.get(i).cloned().unwrap_or_else(|| fallback.into());
         Self {
             id,
-            driver: at(0, "PGSQL"),
+            driver: at(0, DEFAULT_DRIVER),
             username: at(1, ""),
             password: at(2, ""),
             database: at(3, ""),
@@ -108,6 +115,27 @@ impl ConnectionProfile {
             &self.name
         }
     }
+
+    pub fn capabilities(&self) -> Capabilities {
+        rsql_core::drivers::find(&self.driver)
+            .map(|driver| driver.capabilities())
+            .unwrap_or_default()
+    }
+
+    pub fn dialect(&self) -> &'static dyn Dialect {
+        dialect_of(&self.driver)
+    }
+}
+
+fn dialect_of(driver: &str) -> &'static dyn Dialect {
+    rsql_core::drivers::find(driver)
+        .map(|driver| driver.dialect())
+        .unwrap_or(&GENERIC)
+}
+
+/// The dialect of an editor without a project: the one a new profile gets.
+pub fn default_dialect() -> &'static dyn Dialect {
+    dialect_of(DEFAULT_DRIVER)
 }
 
 #[derive(Default)]
@@ -119,6 +147,19 @@ impl Connections {
     pub fn resolve_id(&self, id: &str) -> Option<&ConnectionProfile> {
         let find = |id: &str| self.profiles.iter().find(|profile| profile.id == id);
         find(id).or_else(|| find(self.legacy_ids.get(id)?))
+    }
+
+    /// A project without a profile supports nothing.
+    pub fn capabilities(&self, id: &str) -> Capabilities {
+        self.resolve_id(id)
+            .map(ConnectionProfile::capabilities)
+            .unwrap_or_default()
+    }
+
+    pub fn dialect(&self, id: &str) -> &'static dyn Dialect {
+        self.resolve_id(id)
+            .map(ConnectionProfile::dialect)
+            .unwrap_or(&GENERIC)
     }
 
     pub fn from_rows(rows: BTreeMap<String, Vec<String>>) -> Self {

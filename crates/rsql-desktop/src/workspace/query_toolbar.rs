@@ -314,6 +314,9 @@ impl Workspace {
                     .overflow_x_scroll()
                     .child(leading.flex_shrink_0()),
             );
+            let explain = self
+                .profile_for(&tab.id)
+                .is_none_or(|profile| profile.capabilities().explain);
             for (label, glyph, action, shortcut, title) in [
                 (
                     "Explain",
@@ -330,6 +333,9 @@ impl Workspace {
                     Some(ANALYZE_HINT),
                 ),
             ] {
+                if !explain {
+                    continue;
+                }
                 let target = owner.clone();
                 let mut button = action_button(
                     label,

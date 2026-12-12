@@ -1,5 +1,6 @@
 use super::{Catalog, Data, Load, Node, Workspace};
 use gpui_kit::Context;
+use rsql_core::dialect::Dialect;
 use rsql_desktop::completion::{CatalogSnapshot, CompletionContext, ExpectedKind};
 use tokio::sync::watch;
 
@@ -28,7 +29,7 @@ impl Catalog {
         needed(context, snapshot).map(Node::Schema)
     }
 
-    fn snapshot(&self) -> CatalogSnapshot {
+    fn snapshot(&self, dialect: &'static dyn Dialect) -> CatalogSnapshot {
         let schemas = match self.entries.get(&Node::Schemas) {
             Some(Load::Ready(Data::Names(names))) => names.clone(),
             _ => vec![],
@@ -54,6 +55,7 @@ impl Catalog {
             schemas,
             default_schema,
             indexes,
+            dialect,
         }
     }
 }
@@ -116,7 +118,7 @@ impl Workspace {
         else {
             return result;
         };
-        result.snapshot = catalog.snapshot();
+        result.snapshot = catalog.snapshot(self.session.connections.borrow().dialect(id));
         let Some(node) = catalog.required_node(context, &result.snapshot) else {
             return result;
         };
@@ -151,10 +153,12 @@ impl Workspace {
         project: Option<&str>,
         context: &CompletionContext,
     ) -> (CatalogSnapshot, bool) {
-        let Some(catalog) = project.and_then(|id| self.navigation.catalogs.get(id)) else {
+        let Some((id, catalog)) =
+            project.and_then(|id| self.navigation.catalogs.get(id).map(|c| (id, c)))
+        else {
             return (Default::default(), false);
         };
-        let snapshot = catalog.snapshot();
+        let snapshot = catalog.snapshot(self.session.connections.borrow().dialect(id));
         let waiting = catalog
             .required_node(context, &snapshot)
             .is_some_and(|node| !matches!(catalog.entries.get(&node), Some(Load::Ready(_))));

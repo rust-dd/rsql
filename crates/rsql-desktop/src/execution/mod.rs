@@ -138,7 +138,7 @@ impl QueryResult {
     fn retain_origin(
         &self,
         route: rsql_core::services::ProjectTicket,
-        origin: rsql_core::postgres::provenance::ResultOrigin,
+        origin: rsql_core::edit::ResultOrigin,
         generated: Option<Arc<crate::results::ForeignQuery>>,
         current: impl FnMut() -> bool,
     ) {

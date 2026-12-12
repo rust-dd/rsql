@@ -5,7 +5,10 @@ mod parser;
 mod scope;
 mod snippets;
 
-use rsql_core::postgres::schema_index::SchemaIndex;
+use rsql_core::{
+    catalog::index::SchemaIndex,
+    dialect::{Dialect, GENERIC},
+};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 pub use build::{build, suggestions};
@@ -46,12 +49,25 @@ pub struct CompletionContext {
     pub scope: Vec<ScopedRelation>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CatalogSnapshot {
     pub default_schema: String,
     pub indexes: BTreeMap<String, Arc<SchemaIndex>>,
     /// Known schemas may be offered before their indexes have loaded.
     pub schemas: Vec<String>,
+    /// Quotes inserted names; an empty snapshot has none to quote.
+    pub dialect: &'static dyn Dialect,
+}
+
+impl Default for CatalogSnapshot {
+    fn default() -> Self {
+        Self {
+            default_schema: String::new(),
+            indexes: BTreeMap::new(),
+            schemas: Vec::new(),
+            dialect: &GENERIC,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

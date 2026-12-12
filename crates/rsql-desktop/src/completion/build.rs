@@ -3,7 +3,10 @@ use super::{
     CatalogSnapshot, CompletionContext, ExpectedKind, ScopedRelation, Suggestion, SuggestionKind,
     snippets::SNIPPETS,
 };
-use rsql_core::postgres::schema_index::{IndexedRelation, RelationKind, SchemaIndex};
+use rsql_core::{
+    catalog::index::{IndexedRelation, RelationKind, SchemaIndex},
+    dialect::Dialect,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
@@ -39,6 +42,7 @@ fn item(kind: SuggestionKind, label: &str, insert: String, range: &Range<usize>)
 }
 
 struct Items<'a> {
+    dialect: &'a dyn Dialect,
     unordered: Vec<Suggestion>,
     ranked: BTreeMap<(String, usize), Suggestion>,
     prefix: Option<&'a str>,
@@ -74,10 +78,10 @@ fn relations(items: &mut Items<'_>, index: &SchemaIndex, range: &Range<usize>) -
     for relation in &index.relations {
         items.check()?;
         let name = &relation.name;
-        let alias = alias(name);
+        let alias = alias(items.dialect, name);
         let insert = format!(
             "{} ${{1:{}}}",
-            snippet_literal(&quote(name)),
+            snippet_literal(&quote(items.dialect, name)),
             snippet_literal(&alias)
         );
         let mut entry = item(SuggestionKind::Relation, name, insert, range);
@@ -101,7 +105,7 @@ fn functions(items: &mut Items<'_>, index: &SchemaIndex, range: &Range<usize>) -
         let mut entry = item(
             SuggestionKind::Function,
             &f.name,
-            format!("{}($0)", snippet_literal(&quote(&f.name))),
+            format!("{}($0)", snippet_literal(&quote(items.dialect, &f.name))),
             range,
         );
         entry.detail = Some(format!("({}) → {}", f.signature, f.return_type));
@@ -128,7 +132,8 @@ fn columns(
         if let Some((s, r, c)) = &col.references {
             detail.push_str(&format!(" · → {s}.{r}.{c}"));
         }
-        let mut entry = item(SuggestionKind::Column, &col.name, quote(&col.name), range);
+        let insert = quote(items.dialect, &col.name);
+        let mut entry = item(SuggestionKind::Column, &col.name, insert, range);
         entry.detail = Some(detail);
         items.push(entry);
     }
@@ -155,6 +160,7 @@ fn scoped_columns(
 
 pub fn build(context: &CompletionContext, catalog: &CatalogSnapshot) -> Vec<Suggestion> {
     let mut items = Items {
+        dialect: catalog.dialect,
         unordered: vec![],
         ranked: BTreeMap::new(),
         prefix: None,
@@ -171,6 +177,7 @@ pub fn suggestions(
     cancelled: impl Fn() -> bool,
 ) -> Option<Vec<Suggestion>> {
     let mut items = Items {
+        dialect: catalog.dialect,
         unordered: vec![],
         ranked: BTreeMap::new(),
         prefix: Some(prefix),
@@ -255,7 +262,8 @@ fn collect(
         for name in names {
             items.check()?;
             if wants_schema || name != &catalog.default_schema {
-                let mut entry = item(SuggestionKind::Schema, name, quote(name), range);
+                let insert = quote(items.dialect, name);
+                let mut entry = item(SuggestionKind::Schema, name, insert, range);
                 entry.detail = Some("schema".into());
                 items.push(entry);
             }

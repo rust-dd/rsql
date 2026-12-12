@@ -222,12 +222,6 @@ impl Terminals {
         result
     }
 
-    /// Whether PTY I/O handles can still be acquired. They can outlive child
-    /// exit and be released before the forwarder delivers its final output.
-    pub fn has_live_io(&self, id: &str) -> bool {
-        self.io(id).is_ok()
-    }
-
     fn io(&self, id: &str) -> Result<SessionIo, String> {
         self.sessions
             .lock()

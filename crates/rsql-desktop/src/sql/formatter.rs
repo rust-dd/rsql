@@ -1,6 +1,7 @@
-use super::{Token, TokenKind, lex};
-use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};
-use sqlparser::{dialect::PostgreSqlDialect, parser::Parser};
+use super::{Token, TokenKind, dialect, lex};
+use rsql_core::dialect::SqlFamily;
+use sqlformat::{FormatOptions, Indent, QueryParams};
+use sqlparser::parser::Parser;
 
 const UNSAFE: &str = "Formatting would change SQL tokens or their meaning.";
 
@@ -116,8 +117,8 @@ fn sensitive_gap(left: &str, right: &str) -> bool {
 }
 
 /// Returns a replacement only when the proposed layout preserves the original
-/// token stream and the PostgreSQL parser produces an equivalent syntax tree.
-pub fn format(sql: &str) -> Result<String, String> {
+/// token stream and the `family` parser produces an equivalent syntax tree.
+pub fn format(sql: &str, family: SqlFamily) -> Result<String, String> {
     let tokens = lex(sql);
     if tokens.iter().any(|t| {
         t.kind == TokenKind::Word
@@ -157,7 +158,8 @@ pub fn format(sql: &str) -> Result<String, String> {
             return Err("Ambiguous escape-string prefix.".into());
         }
     }
-    let syntax = Parser::parse_sql(&PostgreSqlDialect {}, sql).map_err(|e| e.to_string())?;
+    let parser = dialect::parser(family);
+    let syntax = Parser::parse_sql(&*parser, sql).map_err(|e| e.to_string())?;
     let mut masked = String::new();
     let mut end = 0;
     for t in &tokens {
@@ -168,7 +170,7 @@ pub fn format(sql: &str) -> Result<String, String> {
     }
     masked.push_str(&sql[end..]);
     let options = FormatOptions {
-        dialect: Dialect::PostgreSql,
+        dialect: dialect::formatter(family),
         indent: Indent::Spaces(2),
         uppercase: Some(true),
         joins_as_top_level: true,
@@ -217,7 +219,7 @@ pub fn format(sql: &str) -> Result<String, String> {
                 && (a == b
                     || (old.kind == TokenKind::Word && keyword(b) && a.eq_ignore_ascii_case(b)))
         })
-        || Parser::parse_sql(&PostgreSqlDialect {}, &out).ok().as_ref() != Some(&syntax)
+        || Parser::parse_sql(&*parser, &out).ok().as_ref() != Some(&syntax)
     {
         return Err(UNSAFE.into());
     }

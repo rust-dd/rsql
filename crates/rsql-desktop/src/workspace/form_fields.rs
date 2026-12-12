@@ -457,13 +457,14 @@ pub(super) fn outline(color: Hsla, spread_radius: Pixels) -> BoxShadow {
     }
 }
 
-pub(super) fn driver(cx: &App) -> Div {
+pub(super) fn driver(id: &str, cx: &App) -> Div {
+    let name = rsql_core::drivers::find(id).map_or(id, |driver| driver.name());
     labeled("Database Type", false, cx).child(
         frame(cx)
             .h(px(38.))
             .px(px(12.))
             .flex()
             .items_center()
-            .child("PostgreSQL"),
+            .child(name.to_owned()),
     )
 }

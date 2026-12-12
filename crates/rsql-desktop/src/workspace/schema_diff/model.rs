@@ -1,6 +1,6 @@
 use icu_collator::Collator;
 use icu_locale_core::Locale;
-use rsql_core::postgres::roles_schema_objects::SchemaObject;
+use rsql_core::schema_diff::SchemaObject;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

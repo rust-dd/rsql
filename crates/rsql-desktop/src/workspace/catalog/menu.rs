@@ -1,14 +1,19 @@
 use super::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuItemStyle, PopupMenu, PopupMenuItem};
+use rsql_core::capabilities::Capabilities;
 
 pub(super) fn object_menu(
     mut menu: PopupMenu,
     item: &Node,
     target: &Capture,
     owner: &WeakEntity<Workspace>,
+    caps: Capabilities,
+    dialect: &'static dyn Dialect,
 ) -> PopupMenu {
-    if let Node::Schema(schema) = item {
+    if let Node::Schema(schema) = item
+        && caps.erd
+    {
         let view = owner.clone();
         let capture = target.clone();
         let schema = schema.clone();
@@ -25,10 +30,15 @@ pub(super) fn object_menu(
         menu = menu.label("Query");
     }
     let mut actions = match item {
-        Node::Schema(_) => vec![Action::Copy, Action::NewQuery],
-        Node::Relation(o) => Action::for_object(o),
+        Node::Schema(s) if dialect.use_schema(s).is_some() => vec![Action::Copy, Action::NewQuery],
+        Node::Schema(_) => vec![Action::Copy],
+        Node::Relation(o) => Action::for_object(o)
+            .into_iter()
+            .filter(|action| action.offered(dialect, o))
+            .collect::<Vec<_>>(),
         _ => vec![],
     };
+    actions.retain(|action| caps.csv_import || *action != Action::Import);
     if let Some(import) = actions.iter().position(|action| *action == Action::Import)
         && let Some(properties) = actions
             .iter()
@@ -56,14 +66,8 @@ pub(super) fn object_menu(
                     Node::Schema(s) if target.current(v) => {
                         if action == Action::Copy {
                             copy_name(s.clone(), cx);
-                        } else {
-                            open_draft(
-                                v,
-                                &target.project,
-                                DraftObject::Schema(s.clone()).sql(),
-                                w,
-                                cx,
-                            );
+                        } else if let Some(sql) = DraftObject::Schema(s.clone()).sql(dialect) {
+                            open_draft(v, &target.project, sql, w, cx);
                         }
                     }
                     _ => {}

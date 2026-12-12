@@ -1,4 +1,4 @@
-use rsql_core::{Error, postgres::extensions::EnumType};
+use rsql_core::{Error, admin::EnumType};
 use tokio::sync::watch;
 use uuid::Uuid;
 

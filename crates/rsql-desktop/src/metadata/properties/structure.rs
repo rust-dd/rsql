@@ -1,5 +1,5 @@
 use super::PropertyText;
-use rsql_core::postgres::metadata_schema::{IndexEntry, IndexMetadata, VisibleColumn};
+use rsql_core::catalog::relation::{IndexEntry, IndexMetadata, VisibleColumn};
 
 /// Stands in for a column without a default; PostgreSQL never renders an expression this way.
 pub const NO_DEFAULT: &str = "—";

@@ -1,9 +1,5 @@
 use super::*;
-use rsql_core::{
-    ApplicationServices, Error,
-    error::query_failed,
-    postgres::roles_schema_objects::{SchemaObject, extract_schema_objects},
-};
+use rsql_core::{ApplicationServices, Error, schema_diff::SchemaObject};
 use tokio::sync::watch;
 
 struct Interest {
@@ -58,33 +54,11 @@ pub(super) async fn compare(
         .run_metadata(
             &interest.capture.project,
             interest.retired(),
-            async |client| {
+            async |session| {
                 if !interest.capture.route.is_current() {
                     return Err(Error::ConnectionFailed("Connection changed".into()));
                 }
-                client
-                    .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                    .await
-                    .map_err(query_failed)?;
-                for schema in &schemas {
-                    let row = client
-                        .query_opt(
-                            "SELECT pg_catalog.has_schema_privilege(n.oid, 'USAGE')
-                         FROM pg_catalog.pg_namespace n WHERE n.nspname = $1",
-                            &[schema],
-                        )
-                        .await
-                        .map_err(query_failed)?;
-                    if !row.is_some_and(|r| r.get::<_, bool>(0)) {
-                        return Err(Error::QueryFailed(format!(
-                            "Schema {schema} is missing or lacks USAGE permission"
-                        )));
-                    }
-                }
-                let left = extract_schema_objects(client, &schemas[0]).await?;
-                let right = extract_schema_objects(client, &schemas[1]).await?;
-                client.batch_execute("COMMIT").await.map_err(query_failed)?;
-                Ok((left, right))
+                session.load_schema_pair(&schemas).await
             },
         )
         .await

@@ -263,17 +263,9 @@ impl Workspace {
                 async {
                     tokio::select! {_=rx=>(),_=generation.changed()=>(),_=stop.wait_for(|s|*s)=>()}
                 },
-                async |client| {
-                    client
-                        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                        .await
-                        .map_err(rsql_core::error::query_failed)?;
+                async |session| {
                     let choices =
-                        rsql_desktop::structure::ForeignChoices::load(client, &object).await?;
-                    client
-                        .batch_execute("COMMIT")
-                        .await
-                        .map_err(rsql_core::error::query_failed)?;
+                        rsql_desktop::structure::ForeignChoices::read(session, &object).await?;
                     Ok(std::sync::Arc::new(choices))
                 },
             )

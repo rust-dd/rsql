@@ -1,5 +1,5 @@
 use super::*;
-use rsql_core::postgres::metadata_schema::{ConstraintIdentity, ForeignKeyMetadata};
+use rsql_core::catalog::relation::{ConstraintIdentity, ForeignKeyMetadata};
 
 pub(super) struct Builder {
     graph: SchemaGraph,

@@ -351,6 +351,8 @@ impl Workspace {
         }));
         let item = node.clone();
         let owner = cx.weak_entity();
+        let caps = p.capabilities();
+        let dialect = p.dialect();
 
         if matches!(node, Node::Relation(_) | Node::Schema(_))
             && let Some(target) = capture
@@ -363,7 +365,7 @@ impl Workspace {
                     }
                     cx.notify();
                 });
-                menu::object_menu(menu, &item, &target, &owner)
+                menu::object_menu(menu, &item, &target, &owner, caps, dialect)
             })
             .into_any_element()
         } else {
@@ -389,9 +391,7 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         div().id(format!("tablespace-branch-{}", p.id)).children(
-            self.navigation
-                .catalogs
-                .contains_key(&p.id)
+            (p.capabilities().tablespaces && self.navigation.catalogs.contains_key(&p.id))
                 .then(|| self.catalog_row(p, Node::Tablespaces, "Tablespaces".into(), cx)),
         )
     }
