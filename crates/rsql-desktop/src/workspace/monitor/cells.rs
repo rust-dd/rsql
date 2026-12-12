@@ -77,7 +77,8 @@ impl Cell {
             .items_center()
             .overflow_hidden();
         let mut wrapper = div().min_w_0().truncate();
-        let mut label = Label::new(self.text).truncate();
+        let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut label = Label::new(text).truncate();
         match self.style {
             Style::Plain => {}
             Style::Secondary => {

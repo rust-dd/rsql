@@ -97,8 +97,13 @@ impl GridData {
 }
 
 fn clipped(value: &str) -> String {
-    match value.char_indices().nth(160) {
-        Some((end, _)) => format!("{}…", &value[..end]),
-        None => value.to_owned(),
+    let end = value
+        .char_indices()
+        .nth(160)
+        .map_or(value.len(), |(end, _)| end);
+    let mut text = value[..end].replace("\r\n", " ").replace(['\r', '\n'], " ");
+    if end < value.len() {
+        text.push('…');
     }
+    text
 }
