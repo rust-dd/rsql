@@ -59,11 +59,18 @@ impl Workspace {
     }
 
     fn collapse_projects(&mut self, cx: &mut Context<Self>) {
-        for profile in &self.session.connections.borrow().profiles {
+        let connections = self.session.connections.borrow();
+        for group in connections.groups() {
+            self.navigation
+                .collapsed
+                .insert((group[0].id.clone(), Branch::Server));
+        }
+        for profile in &connections.profiles {
             self.navigation
                 .collapsed
                 .insert((profile.id.clone(), Branch::Database));
         }
+        drop(connections);
         for catalog in self.navigation.catalogs.values_mut() {
             catalog.collapse();
         }
