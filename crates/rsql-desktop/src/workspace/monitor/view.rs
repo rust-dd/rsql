@@ -145,10 +145,8 @@ impl Panel {
                             })
                             .on_click(cx.listener(move |p, _, w, cx| {
                                 if p.current() {
-                                    p.page = page;
-                                    p.inspection = None;
+                                    p.select(page, cx);
                                     p.focus.focus(w, cx);
-                                    cx.notify();
                                 }
                             })),
                     )
@@ -178,7 +176,7 @@ impl Panel {
                             .disabled(self.pending.is_some())
                             .on_click(cx.listener(move |p, _, _, cx| {
                                 if p.page.lane() == Some(lane) {
-                                    p.request(&[lane], cx);
+                                    p.request(lane, cx);
                                 }
                             })),
                     )

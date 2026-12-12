@@ -38,7 +38,6 @@ impl Page {
 
 struct Cycle {
     cancel: watch::Sender<bool>,
-    remaining: usize,
 }
 
 pub(super) struct Panel {
@@ -99,10 +98,19 @@ impl Panel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.request(&Lane::ALL, cx);
+        if let Some(lane) = self.page.lane() {
+            self.request(lane, cx);
+        }
     }
 
-    fn request(&mut self, lanes: &[Lane], cx: &mut Context<Self>) {
+    fn select(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.inspection = None;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    fn request(&mut self, lane: Lane, cx: &mut Context<Self>) {
         if !self.current() || self.pending.is_some() {
             return;
         }
@@ -110,26 +118,20 @@ impl Panel {
         self.revision += 1;
         let revision = self.revision;
         let (cancel, rx) = watch::channel(false);
-        self.pending = Some(Cycle {
-            cancel,
-            remaining: lanes.len(),
-        });
-        for &lane in lanes {
-            self.snapshot.sections[lane as usize].loading = true;
-            let capture = self.capture.clone();
-            let services = self.session.services.clone();
-            let rx = rx.clone();
-            let stop = self.session.preflight_stop.subscribe();
-            let job = self
-                .session
-                .runtime
-                .spawn(async move { read::load(&services, &capture, lane, rx, stop).await });
-            cx.spawn(async move |panel, cx| {
-                let result = job.await.map_err(|e| e.to_string()).and_then(|r| r);
-                let _ = panel.update(cx, |p, cx| p.settle(revision, lane, result, cx));
-            })
-            .detach();
-        }
+        self.pending = Some(Cycle { cancel });
+        self.snapshot.sections[lane as usize].loading = true;
+        let capture = self.capture.clone();
+        let services = self.session.services.clone();
+        let stop = self.session.preflight_stop.subscribe();
+        let job = self
+            .session
+            .runtime
+            .spawn(async move { read::load(&services, &capture, lane, rx, stop).await });
+        cx.spawn(async move |panel, cx| {
+            let result = job.await.map_err(|e| e.to_string()).and_then(|r| r);
+            let _ = panel.update(cx, |p, cx| p.settle(revision, lane, result, cx));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -144,7 +146,7 @@ impl Panel {
             return;
         }
         let current = self.current();
-        let Some(cycle) = &mut self.pending else {
+        let Some(cycle) = self.pending.take() else {
             return;
         };
         let cancelled = *cycle.cancel.borrow();
@@ -157,16 +159,12 @@ impl Panel {
         } else {
             section.loading = false;
         }
-        cycle.remaining -= 1;
-        if cycle.remaining == 0 {
-            self.pending = None;
-            if self.retired || !matches!(self.capture.generation.has_changed(), Ok(false)) {
-                let _ = self.owner.update(cx, |_, cx| cx.notify());
-            } else if cancelled && current {
-                self.refresh(cx);
-            } else {
-                self.arm_timer(cx);
-            }
+        if self.retired || !matches!(self.capture.generation.has_changed(), Ok(false)) {
+            let _ = self.owner.update(cx, |_, cx| cx.notify());
+        } else if current && (cancelled || self.page.lane() != Some(lane)) {
+            self.refresh(cx);
+        } else {
+            self.arm_timer(cx);
         }
         cx.notify();
     }

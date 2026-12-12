@@ -167,16 +167,6 @@ pub(super) enum Lane {
     Indexes,
     Bloat,
 }
-impl Lane {
-    pub const ALL: [Self; 6] = [
-        Self::Stats,
-        Self::Activity,
-        Self::Tables,
-        Self::Locks,
-        Self::Indexes,
-        Self::Bloat,
-    ];
-}
 
 pub(super) struct Advised<T> {
     pub rows: Vec<T>,
