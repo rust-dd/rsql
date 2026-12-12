@@ -6963,7 +6963,7 @@ dependencies = [
 
 [[package]]
 name = "rsql-desktop"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
