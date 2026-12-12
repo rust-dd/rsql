@@ -1,5 +1,6 @@
 use super::*;
 use crate::desktop::notifications::localized_row_count;
+use futures_util::FutureExt;
 use rsql_core::{ApplicationServices, Error};
 use tokio::sync::{mpsc, oneshot};
 
@@ -8,7 +9,7 @@ type Probe = oneshot::Sender<Result<(), Error>>;
 async fn observe(
     services: Arc<ApplicationServices>,
     project: String,
-    table: Arc<ImportTable>,
+    table: Arc<ImportTarget>,
     route: ProjectTicket,
     mut requests: mpsc::Receiver<Probe>,
     cancel: oneshot::Receiver<()>,
@@ -23,9 +24,9 @@ async fn observe(
             async {
                 let _ = cancel.await;
             },
-            async |client| {
+            async |session| {
                 loop {
-                    let result = table.check_binding(client).await;
+                    let result = session.check_import_binding(&table.binding).await;
                     let reply = pending.take().unwrap();
                     if !route.is_current() {
                         let _ =
@@ -51,7 +52,7 @@ pub(super) struct Batch {
     pub services: Arc<ApplicationServices>,
     pub project: String,
     pub route: ProjectTicket,
-    pub table: Arc<ImportTable>,
+    pub table: Arc<ImportTarget>,
     pub path: PathBuf,
     pub headers: Arc<Vec<String>>,
     pub selection: Arc<Vec<Option<usize>>>,
@@ -77,7 +78,7 @@ impl Batch {
             .enumerate()
             .filter_map(|(source, col)| col.map(|i| (source, table.columns[i].name.clone())))
             .collect::<Vec<_>>();
-        let (mut rows, reader) = CsvRows::open(path, Some(headers));
+        let (rows, reader) = CsvRows::open(path, Some(headers));
         let (checks, requests) = mpsc::channel(1);
         let (cancel, closed) = oneshot::channel();
         let observer = tokio::spawn(observe(
@@ -93,29 +94,32 @@ impl Batch {
                 "Connection closed before the import target could be verified".into(),
             )
         };
-        let outcome = run_guarded_write(
-            &services,
-            &route,
-            &Uuid::new_v4().to_string(),
-            None,
-            async |tx| {
-                import_bound_csv(tx, &mut rows, &table, &mapping, || {
-                    let checks = checks.clone();
-                    async move {
-                        let (reply, response) = oneshot::channel();
-                        checks.send(reply).await.map_err(|_| lost())?;
-                        response.await.map_err(|_| lost())?
-                    }
-                })
-                .await
-            },
-            async {
-                tokio::select! {_=stop.changed()=>(),_=close.changed()=>()}
-            },
-        )
-        .await;
-        drop(rows);
-        drop(checks);
+        let request = ImportRequest {
+            rows,
+            target: (*table).clone(),
+            mapping,
+            confirm: Arc::new(move || {
+                let checks = checks.clone();
+                async move {
+                    let (reply, response) = oneshot::channel();
+                    checks.send(reply).await.map_err(|_| lost())?;
+                    response.await.map_err(|_| lost())?
+                }
+                .boxed()
+            }),
+        };
+        // The request owns the rows and the probe sender, so both drop when the write settles.
+        let outcome = services
+            .run_exclusive(
+                &route,
+                &Uuid::new_v4().to_string(),
+                move |session, abort| session.import_csv(abort, None, request),
+                async {
+                    tokio::select! {_=stop.changed()=>(),_=close.changed()=>()}
+                },
+            )
+            .await
+            .unwrap_or_else(WriteOutcome::Failed);
         if !matches!(outcome, WriteOutcome::Committed { .. }) {
             let _ = cancel.send(());
         }

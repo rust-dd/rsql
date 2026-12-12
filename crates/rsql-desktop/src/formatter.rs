@@ -1,3 +1,5 @@
+use rsql_core::dialect::SqlFamily;
+use rsql_desktop::sql::dialect;
 use std::{
     collections::VecDeque,
     io::{Read, Write},
@@ -15,12 +17,17 @@ use tokio::{
 
 pub const FLAG: &str = "--format-sql";
 
-pub fn child_main() -> Result<(), String> {
+/// Formats stdin as `family`, which the parent passes as the argument after `FLAG`.
+pub fn child_main(family: &std::ffi::OsStr) -> Result<(), String> {
+    let family = family
+        .to_str()
+        .and_then(dialect::named)
+        .ok_or("Unknown SQL family")?;
     let mut sql = String::new();
     std::io::stdin()
         .read_to_string(&mut sql)
         .map_err(|e| e.to_string())?;
-    let text = rsql_desktop::sql::format(&sql)?;
+    let text = rsql_desktop::sql::format(&sql, family)?;
     std::io::stdout()
         .write_all(text.as_bytes())
         .map_err(|e| e.to_string())
@@ -31,6 +38,7 @@ type Queue = Arc<Mutex<VecDeque<Job>>>;
 
 struct Job {
     sql: String,
+    family: SqlFamily,
     cancelled: oneshot::Receiver<()>,
     reply: oneshot::Sender<Reply>,
 }
@@ -65,7 +73,7 @@ impl Formatter {
                     let cancelled = async {
                         tokio::select! { _ = &mut job.cancelled => (), _ = stopped.changed() => () }
                     };
-                    let result = format_child(&executable, &job.sql, cancelled).await;
+                    let result = format_child(&executable, &job.sql, job.family, cancelled).await;
                     let _ = job.reply.send(result);
                 } else {
                     tokio::select! { _ = ready.notified() => (), _ = stopped.changed() => () }
@@ -84,6 +92,7 @@ impl Formatter {
     pub fn submit(
         &self,
         sql: String,
+        family: SqlFamily,
     ) -> Result<(oneshot::Sender<()>, oneshot::Receiver<Reply>), String> {
         let (cancel, cancelled) = oneshot::channel();
         let (reply, result) = oneshot::channel();
@@ -99,6 +108,7 @@ impl Formatter {
         }
         queue.push_back(Job {
             sql,
+            family,
             cancelled,
             reply,
         });
@@ -120,12 +130,17 @@ impl Drop for Formatter {
     }
 }
 
-async fn format_child(executable: &Path, sql: &str, cancelled: impl Future<Output = ()>) -> Reply {
+async fn format_child(
+    executable: &Path,
+    sql: &str,
+    family: SqlFamily,
+    cancelled: impl Future<Output = ()>,
+) -> Reply {
     let mut command = Command::new(executable);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command
-        .arg(FLAG)
+        .args([FLAG, dialect::name(family)])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

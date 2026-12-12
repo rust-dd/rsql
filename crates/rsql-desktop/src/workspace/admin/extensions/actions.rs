@@ -29,7 +29,10 @@ impl Panel {
             return;
         }
         let id = Uuid::new_v4();
-        let statement = action.review(&self.capture.route, name);
+        let statement =
+            self.session
+                .services
+                .review_extension_action(action, &self.capture.route, name);
         let preview = statement.sql().to_owned();
         self.extensions.review = Some(Review {
             id,

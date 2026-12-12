@@ -239,7 +239,7 @@ impl Workspace {
                 body.when(matches!(f.mode, Mode::New), |body| {
                     body.child(f.url_fields(w, cx))
                 })
-                .child(fields::driver(cx))
+                .child(fields::driver(&f.profile.driver, cx))
                 .child(f.field(Field::Name, w, cx))
                 .child(field_pair(f, Field::Host, Field::Port, px(16.), w, cx))
                 .child(f.field(Field::Database, w, cx))

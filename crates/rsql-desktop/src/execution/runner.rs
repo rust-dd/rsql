@@ -158,10 +158,7 @@ async fn decode_plan(
 
 async fn decode_rows(
     spec: &RunSpec,
-    collected: (
-        query::PackedResult,
-        Option<rsql_core::postgres::provenance::ResultOrigin>,
-    ),
+    collected: (query::PackedResult, Option<rsql_core::edit::ResultOrigin>),
     lease: super::RetainedResult,
     guard: Arc<ProjectTicket>,
     mut cancel: Cancellation,
@@ -237,7 +234,10 @@ async fn execute(
         let sql = spec.sql.clone();
         let guard = ticket.clone();
         let generated = spec.generated.clone();
-        let row_tools = spec.row_tools && spec.mode == Mode::Query;
+        let row_tools = spec.row_tools
+            && spec.mode == Mode::Query
+            && spec.profile.capabilities().result_editing;
+        let family = spec.profile.dialect().family();
         let prepared = tokio::task::spawn_blocking(move || {
             let scan = changes_schema_with(&sql, || {
                 if cancel.stopped() || !guard.is_current() {
@@ -247,7 +247,12 @@ async fn execute(
                 }
             });
             let relation = if row_tools && matches!(scan, Ok(false)) {
-                crate::results::provenance::candidate_relation(&sql, generated.as_deref(), &guard)
+                crate::results::provenance::candidate_relation(
+                    &sql,
+                    generated.as_deref(),
+                    &guard,
+                    family,
+                )
             } else {
                 None
             };
@@ -271,17 +276,17 @@ async fn execute(
                 ticket,
                 spec.execution_id(),
                 spec.timeout_ms,
-                async |client| {
+                async |session| {
                     *submitted_ddl = ddl;
-                    query::execute_described(
-                        client,
-                        &services.virtual_cache,
-                        &spec.sql,
-                        lease.id(),
-                        spec.page_size,
-                        relation.as_deref(),
-                    )
-                    .await
+                    session
+                        .execute_described(
+                            &services.virtual_cache,
+                            &spec.sql,
+                            lease.id(),
+                            spec.page_size,
+                            relation.as_deref(),
+                        )
+                        .await
                 },
                 cancel.wait(),
             )
@@ -300,9 +305,9 @@ async fn execute(
                 ticket,
                 spec.execution_id(),
                 spec.timeout_ms,
-                async |client| {
+                async |session| {
                     *submitted_ddl = ddl;
-                    query::explain_plan(client, &spec.sql, mode == Mode::Analyze).await
+                    session.explain(&spec.sql, mode == Mode::Analyze).await
                 },
                 cancel.wait(),
             )

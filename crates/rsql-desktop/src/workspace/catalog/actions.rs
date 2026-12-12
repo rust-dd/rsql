@@ -1,6 +1,9 @@
 use super::*;
-use rsql_core::services::ProjectTicket;
-use rsql_desktop::metadata::properties::qualified;
+use rsql_core::{
+    capabilities::Capabilities,
+    dialect::{Dialect, Draft},
+    services::ProjectTicket,
+};
 
 #[derive(Clone)]
 pub(in crate::workspace) struct Capture {
@@ -37,6 +40,14 @@ impl Capture {
                 .get(&self.project)
                 .is_some_and(|r| r.same_generation(&self.route))
             && !*v.session.preflight_stop.borrow()
+    }
+
+    pub(in crate::workspace) fn capabilities(&self, v: &Workspace) -> Capabilities {
+        v.session.connections.borrow().capabilities(&self.project)
+    }
+
+    pub(in crate::workspace) fn dialect(&self, v: &Workspace) -> &'static dyn Dialect {
+        v.session.connections.borrow().dialect(&self.project)
     }
 
     pub(in crate::workspace) fn current(&self, v: &Workspace) -> bool {
@@ -91,10 +102,24 @@ impl Action {
             _ => vec![Definition, Properties, Copy],
         }
     }
-}
 
-pub(in crate::workspace) fn select_sql(schema: &str, name: &str) -> String {
-    format!("SELECT * FROM {} LIMIT 100;", qualified(schema, name))
+    fn draft(self) -> Option<Draft> {
+        match self {
+            Self::Select => Some(Draft::Select),
+            Self::Count => Some(Draft::Count),
+            Self::Latest => Some(Draft::Latest),
+            Self::Refresh => Some(Draft::RefreshMaterializedView),
+            Self::Definition => Some(Draft::RoutineDefinition),
+            Self::CreateTable | Self::CreateView => Some(Draft::RelationDefinition),
+            _ => None,
+        }
+    }
+
+    /// Whether `dialect` writes the statement this action opens for `o`.
+    pub(in crate::workspace) fn offered(self, dialect: &dyn Dialect, o: &ObjectRef) -> bool {
+        self.draft()
+            .is_none_or(|draft| dialect.draft(draft, o).is_some())
+    }
 }
 pub(in crate::workspace) fn open_draft(
     v: &mut Workspace,
@@ -124,53 +149,16 @@ impl Workspace {
         if !target.current(self) || target.project != o.project {
             return;
         }
-        let name = qualified(&o.schema, &o.name);
+        let dialect = target.dialect(self);
         let sql = match action {
-            Action::Select => DraftObject::Relation(o.clone()).sql(),
-            Action::Latest => format!("SELECT * FROM {name} ORDER BY 1 DESC LIMIT 10;"),
-            Action::Count => format!("SELECT COUNT(*) FROM {name};"),
-            Action::Refresh => format!("REFRESH MATERIALIZED VIEW {name};"),
-            Action::Definition => DraftObject::Function(o.clone()).sql(),
-            Action::Copy => return copy_name(name, cx),
+            Action::Copy => return copy_name(dialect.qualified(&o.schema, &o.name), cx),
             Action::Import => return self.open_import(target, o, w, cx),
             Action::Properties => return self.open_properties(target.clone(), o.clone(), w, cx),
-            Action::CreateTable | Action::CreateView => definition_lookup(o),
             Action::NewQuery => return,
+            _ => action.draft().and_then(|draft| dialect.draft(draft, o)),
         };
-        open_draft(self, &o.project, sql, w, cx);
+        if let Some(sql) = sql {
+            open_draft(self, &o.project, sql, w, cx);
+        }
     }
-}
-
-fn definition_lookup(object: &ObjectRef) -> String {
-    let (kind, value) = match object.kind {
-        ObjectKind::View => (
-            "v",
-            "pg_catalog.pg_get_viewdef(c.oid, true) AS view_definition",
-        ),
-        kind => (
-            if kind == ObjectKind::PartitionedTable {
-                "p"
-            } else {
-                "r"
-            },
-            r#"pg_catalog.format('CREATE TABLE %I.%I (%s);', n.nspname, c.relname,
-  COALESCE((SELECT pg_catalog.string_agg(pg_catalog.format('%I %s%s%s',
-    a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
-    CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END,
-    COALESCE(' DEFAULT ' || v.column_default, '')),
-    ', ' ORDER BY a.attnum)
-    FROM pg_catalog.pg_attribute a
-    JOIN information_schema.columns v ON v.table_schema = n.nspname AND v.table_name = c.relname AND v.ordinal_position = a.attnum
-    WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')) AS ddl"#,
-        ),
-    };
-    format!(
-        "SELECT {value}
-FROM pg_catalog.pg_class c
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.oid = {} AND c.relkind = '{kind}' AND n.nspname = {} AND c.relname = {};",
-        object.oid,
-        literal(&object.schema),
-        literal(&object.name)
-    )
 }

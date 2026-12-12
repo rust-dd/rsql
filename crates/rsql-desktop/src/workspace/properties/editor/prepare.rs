@@ -81,11 +81,11 @@ pub(super) async fn prepare(
             .run_metadata(
                 &inputs.draft.snapshot().object().project,
                 interest.closed(),
-                async |client| {
+                async |session| {
                     if !interest.current() {
                         return Err(rsql_core::Error::QueryFailed(CANCELLED.into()));
                     }
-                    TypeTargets::load(client, &names).await
+                    TypeTargets::read(session, &names).await
                 },
             )
             .await

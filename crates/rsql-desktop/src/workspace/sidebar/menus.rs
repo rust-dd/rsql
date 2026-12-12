@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::component::menu::{ContextMenuItemStyle, PopupMenu, PopupMenuItem};
+use gpui_kit::prelude::FluentBuilder;
 
 pub(super) type View = WeakEntity<Workspace>;
 
@@ -77,22 +78,27 @@ impl ServerMenu {
         view: &View,
         previous_focus: Option<FocusHandle>,
     ) -> PopupMenu {
+        let caps = self.first.capabilities();
         let mut menu = menu.label("Server");
         if let Some(target) = &self.target {
             menu = menu
                 .item(new_query(view, target.project.clone()))
-                .item(admin_tool(
-                    view,
-                    "Performance Monitor",
-                    Kind::Monitor,
-                    target.clone(),
-                ))
-                .item(admin_tool(
-                    view,
-                    "PG Settings",
-                    Kind::PgSettings,
-                    target.clone(),
-                ));
+                .when(caps.monitor, |menu| {
+                    menu.item(admin_tool(
+                        view,
+                        "Performance Monitor",
+                        Kind::Monitor,
+                        target.clone(),
+                    ))
+                })
+                .when(caps.server_settings, |menu| {
+                    menu.item(admin_tool(
+                        view,
+                        "PG Settings",
+                        Kind::PgSettings,
+                        target.clone(),
+                    ))
+                });
         }
         let first = self.first.clone();
         let ids = self.ids.clone();
@@ -172,26 +178,35 @@ impl DatabaseMenu {
             ));
             if let Some(target) = &self.target {
                 let capture = target.clone();
+                let caps = self.profile.capabilities();
                 menu = menu
-                    .item(admin_tool(
-                        view,
-                        "LISTEN/NOTIFY",
-                        Kind::Notify,
-                        target.clone(),
-                    ))
-                    .item(action(
-                        view,
-                        "Schema Diff",
-                        IconName::Columns3,
-                        move |v, w, cx| v.open_schema_diff(&capture, w, cx),
-                    ))
-                    .item(admin_tool(
-                        view,
-                        "Extensions",
-                        Kind::Extensions,
-                        target.clone(),
-                    ))
-                    .item(admin_tool(view, "Enum Types", Kind::Enums, target.clone()));
+                    .when(caps.notifications, |menu| {
+                        menu.item(admin_tool(
+                            view,
+                            "LISTEN/NOTIFY",
+                            Kind::Notify,
+                            target.clone(),
+                        ))
+                    })
+                    .when(caps.schema_diff, |menu| {
+                        menu.item(action(
+                            view,
+                            "Schema Diff",
+                            IconName::Columns3,
+                            move |v, w, cx| v.open_schema_diff(&capture, w, cx),
+                        ))
+                    })
+                    .when(caps.extensions, |menu| {
+                        menu.item(admin_tool(
+                            view,
+                            "Extensions",
+                            Kind::Extensions,
+                            target.clone(),
+                        ))
+                    })
+                    .when(caps.enum_types, |menu| {
+                        menu.item(admin_tool(view, "Enum Types", Kind::Enums, target.clone()))
+                    });
             }
         }
         let database = self.profile.database.clone();

@@ -44,8 +44,9 @@ impl Workspace {
         let stopped = self.session.preflight_stop.subscribe();
         let route = target.route.clone();
         let original = target.clone();
+        let dialect = self.session.connections.borrow().dialect(route.project());
         let make_sql = self.session.runtime.spawn_blocking(move || {
-            let query = target.navigate(pos.row, pos.col, || {
+            let query = target.navigate(pos.row, pos.col, dialect, || {
                 !*stopped.borrow() && cancel.has_changed().is_ok() && target.route.is_current()
             })?;
             let editor_text = query.sql().to_string();

@@ -6928,23 +6928,17 @@ name = "rsql-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "bytes",
  "chrono",
- "csv",
- "deadpool",
- "deadpool-postgres",
  "futures-util",
  "hex",
  "libc",
  "libsql",
  "mach2",
  "minisign-verify",
- "native-tls",
- "pg_query",
  "portable-pty",
- "postgres-native-tls",
  "rand 0.10.3",
- "rayon",
+ "rsql-driver",
+ "rsql-pgsql",
  "russh",
  "semver",
  "serde",
@@ -6954,7 +6948,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-postgres",
  "tracing",
  "url",
  "uuid",
@@ -7019,6 +7012,39 @@ dependencies = [
  "url",
  "uuid",
  "windows 0.62.1",
+]
+
+[[package]]
+name = "rsql-driver"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "futures-util",
+ "libc",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "rsql-pgsql"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "deadpool",
+ "deadpool-postgres",
+ "futures-util",
+ "native-tls",
+ "pg_query",
+ "postgres-native-tls",
+ "rsql-driver",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

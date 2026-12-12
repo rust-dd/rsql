@@ -47,6 +47,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if capture.current(self)
+            && capture.capabilities(self).erd
             && self.navigation.catalogs[&capture.project]
                 .schema_names()
                 .ok()

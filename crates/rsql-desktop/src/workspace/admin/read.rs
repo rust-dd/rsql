@@ -1,8 +1,5 @@
 use super::*;
-use rsql_core::{
-    ApplicationServices, Error,
-    postgres::{extensions, roles_schema_objects as roles},
-};
+use rsql_core::{ApplicationServices, Error};
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -44,39 +41,40 @@ pub(super) async fn load(
         }
     };
     services
-        .run_metadata(&capture.project, cancelled, async |client| {
+        .run_metadata(&capture.project, cancelled, async |session| {
             if !capture.route.is_current() || !matches!(capture.generation.has_changed(), Ok(false))
             {
                 return Err(Error::ConnectionFailed("Connection changed".into()));
             }
             Ok(match query {
-                Query::Roles => Rows::Roles(roles::load_roles(client).await?),
+                Query::Roles => Rows::Roles(session.load_roles().await?),
                 Query::Installed => Rows::Installed(
-                    extensions::load_extensions(client)
+                    session
+                        .load_extensions()
                         .await?
                         .into_iter()
                         .map(super::extensions::Extension::installed)
                         .collect::<Result<_, _>>()?,
                 ),
                 Query::Available => Rows::Available(
-                    extensions::load_available_extensions(client)
+                    session
+                        .load_available_extensions()
                         .await?
                         .into_iter()
                         .map(super::extensions::Extension::available)
                         .collect::<Result<_, _>>()?,
                 ),
-                Query::Enums => Rows::Enums(extensions::load_enum_type_details(client).await?),
+                Query::Enums => Rows::Enums(session.load_enum_types().await?),
                 Query::Settings => Rows::Settings(
-                    extensions::load_pg_settings(client)
+                    session
+                        .load_settings()
                         .await?
                         .into_iter()
                         .map(Setting::try_from)
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
-                Query::Database(name) => {
-                    Rows::Database(roles::load_database_grants(client, &name).await?)
-                }
-                Query::Table(name) => Rows::Table(roles::load_table_grants(client, &name).await?),
+                Query::Database(name) => Rows::Database(session.load_database_grants(&name).await?),
+                Query::Table(name) => Rows::Table(session.load_table_grants(&name).await?),
             })
         })
         .await

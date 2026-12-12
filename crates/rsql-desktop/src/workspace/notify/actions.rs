@@ -1,5 +1,4 @@
 use super::*;
-use rsql_core::postgres::roles_schema_objects::discover_notify_channels;
 
 impl Panel {
     pub(super) fn discover(&mut self, cx: &mut Context<Self>) {
@@ -15,11 +14,11 @@ impl Panel {
         let services = self.session.services.clone();
         let job = self.session.runtime.spawn(async move {
             services
-                .run_metadata(&project, lifetime.ended(), async |client| {
+                .run_metadata(&project, lifetime.ended(), async |session| {
                     if !route.is_current() {
                         return Err(rsql_core::Error::ClientNotConnected(project.clone()));
                     }
-                    discover_notify_channels(client).await
+                    session.discover_notify_channels().await
                 })
                 .await
                 .map_err(|e| e.to_string())

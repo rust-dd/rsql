@@ -1,4 +1,5 @@
 use super::*;
+use rsql_core::capabilities::Capabilities;
 
 pub(in crate::workspace) const TOOLS: [(Kind, &str); 4] = [
     (Kind::Roles, "Roles"),
@@ -12,6 +13,18 @@ pub(in crate::workspace) fn name(kind: &Kind) -> Option<&'static str> {
         .into_iter()
         .find(|(k, _)| k == kind)
         .map(|(_, label)| label)
+}
+
+pub(in crate::workspace) fn supported(kind: &Kind, caps: Capabilities) -> bool {
+    match kind {
+        Kind::Monitor => caps.monitor,
+        Kind::Notify => caps.notifications,
+        Kind::Roles => caps.roles,
+        Kind::Extensions => caps.extensions,
+        Kind::Enums => caps.enum_types,
+        Kind::PgSettings => caps.server_settings,
+        _ => true,
+    }
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -32,7 +45,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if capture.current(self) {
+        if capture.current(self) && supported(&kind, capture.capabilities(self)) {
             self.update_documents(w, cx, |d| {
                 d.open(kind, Some(capture.project.clone()));
             });

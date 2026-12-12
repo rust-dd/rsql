@@ -1,7 +1,7 @@
-use sqlparser::{ast::*, dialect::PostgreSqlDialect, parser::Parser};
+use sqlparser::{ast::*, parser::Parser};
 
 use super::foreign_query::ForeignQuery;
-use rsql_core::services::ProjectTicket;
+use rsql_core::{dialect::SqlFamily, services::ProjectTicket};
 
 pub(super) const MAX_CANDIDATE_BYTES: usize = 65_536;
 
@@ -9,11 +9,12 @@ pub fn candidate_relation(
     sql: &str,
     generated: Option<&ForeignQuery>,
     route: &ProjectTicket,
+    family: SqlFamily,
 ) -> Option<String> {
     generated
         .and_then(|query| query.relation_for(sql, route))
         .map(str::to_owned)
-        .or_else(|| single_relation(sql))
+        .or_else(|| single_relation(sql, family))
 }
 
 fn scalar(expr: &Expr) -> bool {
@@ -28,11 +29,11 @@ fn scalar(expr: &Expr) -> bool {
 }
 
 /// Bound parser work per candidate. All other SQL still uses ordinary execution.
-pub fn single_relation(sql: &str) -> Option<String> {
+pub fn single_relation(sql: &str, family: SqlFamily) -> Option<String> {
     if sql.len() > MAX_CANDIDATE_BYTES {
         return None;
     }
-    let statements = Parser::parse_sql(&PostgreSqlDialect {}, sql).ok()?;
+    let statements = Parser::parse_sql(&*crate::sql::dialect::parser(family), sql).ok()?;
     let [Statement::Query(q)] = statements.as_slice() else {
         return None;
     };

@@ -237,8 +237,10 @@ impl Workspace {
             Monitor(capture) => self.open_admin(Kind::Monitor, &capture, w, cx),
             Admin(..) | Compare(_) => {}
             Erd(capture, schema) => self.open_erd(&capture, &schema, w, cx),
-            Draft(capture, sql) if capture.current(self) => {
-                catalog::open_draft(self, &capture.project, sql.object.sql(), w, cx)
+            Draft(capture, draft) if capture.current(self) => {
+                if let Some(sql) = draft.object.sql(capture.dialect(self)) {
+                    catalog::open_draft(self, &capture.project, sql, w, cx)
+                }
             }
             Draft(..) => {}
             Choose(id) => self.update_documents(w, cx, |d| {

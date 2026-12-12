@@ -11,7 +11,6 @@ mod structure;
 mod structure_columns;
 mod structure_keys;
 mod structure_objects;
-use properties::qualified;
 use theme::controls::compact_button;
 
 pub(super) struct Panel {

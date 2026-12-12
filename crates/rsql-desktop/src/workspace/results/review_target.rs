@@ -1,4 +1,5 @@
 use super::*;
+use rsql_core::dialect::SqlFamily;
 use rsql_desktop::{
     results::{
         edits::{EditTarget, Phase},
@@ -82,6 +83,12 @@ impl ReviewTarget {
             return check.status;
         }
         self.cancel();
+        let family = workspace
+            .session
+            .connections
+            .borrow()
+            .dialect(project)
+            .family();
         let project = project.to_owned();
         let (cancel, cancelled) = watch::channel(());
         let stop = workspace.session.preflight_stop.subscribe();
@@ -93,7 +100,7 @@ impl ReviewTarget {
         let scan_stop = stop.clone();
         let runtime = &workspace.session.runtime;
         let scan = runtime.spawn_blocking(move || {
-            selected_relation(&text, selection, &target, || {
+            selected_relation(&text, selection, &target, family, || {
                 if *scan_stop.borrow()
                     || scan_cancel.has_changed().is_err()
                     || !target.route.is_current()
@@ -119,14 +126,7 @@ impl ReviewTarget {
                     async {
                         tokio::select! { _=cancelled.changed()=>(), _=stop.changed()=>() }
                     },
-                    async |client| {
-                        Ok(client
-                            .query_one("SELECT pg_catalog.to_regclass($1)::oid", &[&name])
-                            .await
-                            .map_err(rsql_core::error::query_failed)?
-                            .get::<_, Option<u32>>(0)
-                            == Some(oid))
-                    },
+                    async |session| session.relation_matches(&name, oid).await,
                 )
                 .await;
             match found {
@@ -166,6 +166,7 @@ pub(super) fn selected_relation(
     text: &gpui_kit::component::input::Rope,
     range: Range<usize>,
     target: &EditTarget,
+    family: SqlFamily,
     check: impl Fn() -> Result<(), String>,
 ) -> Result<String, String> {
     let mut sql = String::with_capacity(text.len());
@@ -174,10 +175,15 @@ pub(super) fn selected_relation(
         sql.push_str(chunk);
     }
     let range = execution_target(&sql, (range.start, range.end), TargetMode::Run, &check)?;
-    let relation = candidate_relation(&sql[range], target.generated.as_deref(), &target.route)
-        .ok_or_else(|| {
-            "The current editor statement changed. Select the original query to apply.".to_owned()
-        })?;
+    let relation = candidate_relation(
+        &sql[range],
+        target.generated.as_deref(),
+        &target.route,
+        family,
+    )
+    .ok_or_else(|| {
+        "The current editor statement changed. Select the original query to apply.".to_owned()
+    })?;
     check()?;
     Ok(relation)
 }
