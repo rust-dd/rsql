@@ -12,7 +12,11 @@ pub(super) struct Preview {
 
 fn label(value: &str) -> String {
     let mut chars = value.chars();
-    let mut text: String = chars.by_ref().take(80).collect();
+    let mut text = chars
+        .by_ref()
+        .take(80)
+        .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+        .collect::<String>();
     if chars.next().is_some() {
         text.push('…')
     }
