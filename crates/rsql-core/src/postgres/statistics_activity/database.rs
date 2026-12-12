@@ -148,6 +148,17 @@ pub async fn load_active_locks(client: &tokio_postgres::Client) -> Result<Vec<Ve
         .collect())
 }
 
+/// Returns false when `pid` is no longer a backend.
+pub async fn signal_backend(client: &Client, pid: i32, terminate: bool) -> Result<bool, Error> {
+    let sql = if terminate {
+        "SELECT pg_terminate_backend($1)"
+    } else {
+        "SELECT pg_cancel_backend($1)"
+    };
+    let row = client.query_one(sql, &[&pid]).await.map_err(query_failed)?;
+    Ok(row.get(0))
+}
+
 pub async fn load_index_usage(client: &tokio_postgres::Client) -> Result<Vec<Vec<String>>, Error> {
     let rows = client
         .query(

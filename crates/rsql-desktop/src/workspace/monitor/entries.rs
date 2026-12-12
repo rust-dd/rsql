@@ -86,6 +86,8 @@ impl Workspace {
                 page: Page::Overview,
                 snapshot: Default::default(),
                 inspection: None,
+                signal: None,
+                notice: None,
                 auto: false,
                 visible: false,
                 retired: false,

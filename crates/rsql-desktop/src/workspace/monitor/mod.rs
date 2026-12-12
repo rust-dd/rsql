@@ -3,6 +3,7 @@ mod entries;
 mod model;
 mod pages;
 mod read;
+mod signal;
 mod tables;
 mod view;
 
@@ -50,6 +51,8 @@ pub(super) struct Panel {
     page: Page,
     snapshot: MonitorSnapshot,
     inspection: Option<usize>,
+    signal: Option<signal::Signal>,
+    notice: Option<(SharedString, Tone)>,
     auto: bool,
     visible: bool,
     pub(super) retired: bool,
@@ -106,6 +109,7 @@ impl Panel {
     fn select(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.inspection = None;
+        self.notice = None;
         self.refresh(cx);
         cx.notify();
     }

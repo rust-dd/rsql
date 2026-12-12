@@ -1,4 +1,5 @@
 pub(crate) mod catalog;
+pub(crate) mod confirm;
 pub(crate) mod controls;
 pub(crate) mod dialog;
 pub(super) mod editor;

@@ -21,7 +21,8 @@ impl Panel {
     pub(super) fn table(&self, rows: &Rows, cx: &Context<Self>) -> Div {
         let (count, empty) = rows.count_and_empty();
         let mut panel = div().flex().flex_col().flex_1().min_h_0().gap_2();
-        if let Some((note, tone)) = rows.note() {
+        let banners = self.notice.iter().map(|(text, tone)| (text, *tone));
+        for (text, tone) in banners.chain(rows.note()) {
             panel = panel.child(
                 div()
                     .px_3()
@@ -29,7 +30,7 @@ impl Panel {
                     .rounded_md()
                     .text_color(color(tone, cx))
                     .bg(color(tone, cx).opacity(0.08))
-                    .child(Label::new(note.clone()).text_color(color(tone, cx))),
+                    .child(Label::new(text.clone()).text_color(color(tone, cx))),
             );
         }
         if let Some(details) = self.inspection.and_then(|i| rows.details(i)) {
@@ -69,6 +70,9 @@ impl Panel {
                             }),
                     ),
             );
+        }
+        if let Some(bar) = self.inspection.and_then(|i| self.signal_bar(rows, i, cx)) {
+            panel = panel.child(bar);
         }
         let headers = rows.headers();
         let heading = div()
