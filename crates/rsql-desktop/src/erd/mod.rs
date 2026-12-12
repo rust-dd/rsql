@@ -10,7 +10,7 @@ pub use layout::{COLUMN_HEIGHT, HEADER_HEIGHT, Point, TableBox, layout};
 pub use owner::{DiagramDelivery, DiagramLoad, DiagramOwner, LoadStatus};
 pub use state::{DiagramState, EdgeGeometry};
 
-use rsql_core::postgres::metadata_schema::{
+use rsql_core::catalog::relation::{
     AttributeIdentity, ConstraintMetadata, RelationIdentity, VisibleColumn,
 };
 use std::collections::{HashMap, HashSet};

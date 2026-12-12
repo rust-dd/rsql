@@ -35,7 +35,7 @@ impl SelectItem for Destination {
 pub(super) struct Destinations(Rc<Vec<Destination>>);
 
 impl Destinations {
-    pub(super) fn new(table: &ImportTable) -> Self {
+    pub(super) fn new(table: &ImportTarget) -> Self {
         let skip = Destination {
             label: "-- skip --".into(),
             column: None,

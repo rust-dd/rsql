@@ -1,7 +1,5 @@
 use super::provenance::MAX_CANDIDATE_BYTES;
-use rsql_core::{
-    mutation::quote_ident, postgres::provenance::ForeignReference, services::ProjectTicket,
-};
+use rsql_core::{dialect::Dialect, edit::ForeignReference, services::ProjectTicket};
 use std::sync::Arc;
 
 /// Shape evidence for the exact SELECT produced by a verified foreign-key click.
@@ -16,17 +14,14 @@ impl ForeignQuery {
         reference: &ForeignReference,
         value: &str,
         route: ProjectTicket,
+        dialect: &dyn Dialect,
         current: impl Fn() -> bool,
     ) -> Option<Self> {
-        let relation = format!(
-            "{}.{}",
-            quote_ident(&reference.schema),
-            quote_ident(&reference.table)
-        );
+        let relation = dialect.qualified(&reference.schema, &reference.table);
         let scope = if reference.partitioned { "" } else { "ONLY " };
         let mut sql = format!(
             "SELECT * FROM {scope}{relation} WHERE {} = E'",
-            quote_ident(&reference.column)
+            dialect.quote_ident(&reference.column)
         );
         for (i, ch) in value.chars().enumerate() {
             if i % 4096 == 0 && !current() {

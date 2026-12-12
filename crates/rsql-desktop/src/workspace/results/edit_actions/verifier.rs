@@ -1,8 +1,12 @@
-use rsql_core::{ApplicationServices, Error, postgres::mutation::EditBinding};
+use futures_util::FutureExt;
+use rsql_core::{
+    ApplicationServices, Error,
+    edit::{Binding, Confirm},
+};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
-type Request = (Arc<EditBinding>, oneshot::Sender<Result<bool, Error>>);
+type Request = (Binding, oneshot::Sender<Result<bool, Error>>);
 
 pub(super) fn observe(
     services: Arc<ApplicationServices>,
@@ -21,7 +25,7 @@ pub(super) fn observe(
                     async {
                         let _ = (&mut closed).await;
                     },
-                    async |client| binding.is_current(client).await,
+                    async |session| session.binding_current(&binding).await,
                 )
                 .await;
             if reply.send(result).is_err() {
@@ -32,10 +36,11 @@ pub(super) fn observe(
     ((send, close), observer)
 }
 
-pub(super) async fn confirm(
-    checks: mpsc::Sender<Request>,
-    binding: Arc<EditBinding>,
-) -> Result<bool, Error> {
+pub(super) fn confirmer(checks: mpsc::Sender<Request>) -> Confirm {
+    Arc::new(move |binding| confirm(checks.clone(), binding).boxed())
+}
+
+async fn confirm(checks: mpsc::Sender<Request>, binding: Binding) -> Result<bool, Error> {
     let closed = || Error::QueryFailed("Edit verifier closed".into());
     let (reply, response) = oneshot::channel();
     checks.send((binding, reply)).await.map_err(|_| closed())?;

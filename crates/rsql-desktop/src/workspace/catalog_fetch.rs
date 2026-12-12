@@ -11,12 +11,13 @@ pub(super) async fn fetch(
         async {
             let _ = cancel.await;
         },
-        async |client| {
+        async |session| {
             Ok(match node {
-                Node::Schemas => Data::Names(meta::load_schemas(client, meta::SCHEMAS_SQL).await?),
-                Node::Databases => Data::Names(meta::load_databases(client).await?),
+                Node::Schemas => Data::Names(session.load_schemas().await?),
+                Node::Databases => Data::Names(session.load_databases().await?),
                 Node::Tablespaces => Data::Details(
-                    meta::load_tablespaces(client)
+                    session
+                        .load_tablespaces()
                         .await?
                         .into_iter()
                         .map(|(name, owner, location)| {
@@ -29,19 +30,16 @@ pub(super) async fn fetch(
                         })
                         .collect(),
                 ),
-                Node::Schema(s) => Data::Index(Arc::new(load_schema_index(client, s).await?)),
+                Node::Schema(s) => Data::Index(Arc::new(session.load_schema_index(s).await?)),
                 Node::Children(object, kind) => {
                     if object.project != id {
                         return Err(rsql_core::Error::QueryFailed(
                             "Metadata object belongs to another project".into(),
                         ));
                     }
-                    client
-                        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                        .await
-                        .map_err(|e| rsql_core::Error::QueryFailed(e.to_string()))?;
+                    session.begin_snapshot().await?;
                     let (schema, name) = (&object.schema, &object.name);
-                    let actual = meta::load_relation(client, schema, name).await?;
+                    let actual = session.load_relation(schema, name).await?;
                     if ObjectRef::relation(id, actual) != *object {
                         return Err(rsql_core::Error::QueryFailed(
                             "Object identity changed; refresh the catalog".into(),
@@ -49,21 +47,24 @@ pub(super) async fn fetch(
                     }
                     let data = match kind {
                         Child::Indexes => Data::Indexes(
-                            meta::load_indexes_typed(client, schema, name)
+                            session
+                                .load_indexes(schema, name)
                                 .await?
                                 .into_iter()
                                 .map(Into::into)
                                 .collect(),
                         ),
                         Child::Columns => Data::Columns(
-                            meta::load_visible_columns(client, schema, name)
+                            session
+                                .load_visible_columns(schema, name)
                                 .await?
                                 .into_iter()
                                 .map(ColumnLeaf::from)
                                 .collect(),
                         ),
                         Child::Constraints => Data::Details(
-                            meta::load_constraints_typed(client, schema, name)
+                            session
+                                .load_constraints(schema, name)
                                 .await?
                                 .into_iter()
                                 .map(|c| DetailLeaf {
@@ -82,7 +83,8 @@ pub(super) async fn fetch(
                                 .collect(),
                         ),
                         Child::Triggers => Data::Details(
-                            meta::load_triggers(client, schema, name)
+                            session
+                                .load_triggers(schema, name)
                                 .await?
                                 .into_iter()
                                 .map(|(name, event, timing)| {
@@ -91,7 +93,8 @@ pub(super) async fn fetch(
                                 .collect(),
                         ),
                         Child::Rules => Data::Details(
-                            meta::load_rules(client, schema, name)
+                            session
+                                .load_rules(schema, name)
                                 .await?
                                 .into_iter()
                                 .map(|(name, event)| {
@@ -107,7 +110,8 @@ pub(super) async fn fetch(
                                 .collect(),
                         ),
                         Child::Policies => Data::Details(
-                            meta::load_policies(client, schema, name)
+                            session
+                                .load_policies(schema, name)
                                 .await?
                                 .into_iter()
                                 .map(|(name, mode, command)| {
@@ -116,38 +120,40 @@ pub(super) async fn fetch(
                                 .collect(),
                         ),
                     };
-                    client
-                        .batch_execute("COMMIT")
-                        .await
-                        .map_err(|e| rsql_core::Error::QueryFailed(e.to_string()))?;
+                    session.commit_snapshot().await?;
                     data
                 }
                 Node::Section(
                     s,
                     section @ (Section::Tables | Section::Views | Section::MaterializedViews),
                 ) => Data::Relations(
-                    meta::load_relation_group(
-                        client,
-                        s,
-                        match section {
-                            Section::Tables => &["r", "p", "f"],
-                            Section::Views => &["v"],
-                            Section::MaterializedViews => &["m"],
-                            _ => unreachable!(),
-                        },
-                        *section != Section::Views,
-                    )
-                    .await?
-                    .into_iter()
-                    .map(|r| RelationEntry {
-                        object: ObjectRef::relation(id, r.identity),
-                        size: r.size,
-                    })
-                    .collect(),
+                    session
+                        .load_relation_group(
+                            s,
+                            match section {
+                                Section::Tables => &[
+                                    RelationKind::Table,
+                                    RelationKind::PartitionedTable,
+                                    RelationKind::ForeignTable,
+                                ],
+                                Section::Views => &[RelationKind::View],
+                                Section::MaterializedViews => &[RelationKind::MaterializedView],
+                                _ => unreachable!(),
+                            },
+                            *section != Section::Views,
+                        )
+                        .await?
+                        .into_iter()
+                        .map(|r| RelationEntry {
+                            object: ObjectRef::relation(id, r.identity),
+                            size: r.size,
+                        })
+                        .collect(),
                 ),
                 Node::Section(s, section @ (Section::Functions | Section::TriggerFunctions)) => {
                     Data::Routines(
-                        objects::load_routines(client, s)
+                        session
+                            .load_routines(s)
                             .await?
                             .into_iter()
                             .filter(|r| r.is_trigger == (*section == Section::TriggerFunctions))

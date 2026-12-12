@@ -1,3 +1,4 @@
+pub mod dialect;
 mod formatter;
 pub use formatter::format;
 pub(crate) use rsql_core::sql::lexer::{lex_with, scan};

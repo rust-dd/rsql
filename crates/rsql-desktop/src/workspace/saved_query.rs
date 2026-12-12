@@ -3,6 +3,7 @@ mod dialog;
 use super::*;
 use gpui_kit::component::input::InputState;
 use rsql_desktop::{
+    connection::{ConnectionProfile, default_dialect},
     saved::{SavedQuery, SavedQueryKey},
     sql::is_blank,
 };
@@ -128,7 +129,15 @@ impl Workspace {
         if is_blank(&sql) {
             return;
         }
-        let (cancel, result) = match self.session.formatter.borrow().submit(sql) {
+        let family = {
+            let connections = self.session.connections.borrow();
+            project
+                .as_deref()
+                .and_then(|id| connections.resolve_id(id))
+                .map_or_else(default_dialect, ConnectionProfile::dialect)
+                .family()
+        };
+        let (cancel, result) = match self.session.formatter.borrow().submit(sql, family) {
             Ok(job) => job,
             Err(e) => {
                 live.controls.message = Some(e);

@@ -4,7 +4,7 @@ use super::*;
 use rsql_core::services::{ProjectTicket, WriteOutcome};
 use rsql_desktop::{
     metadata::{ObjectRef, load_structure},
-    structure::{StructurePlan, StructureSnapshot},
+    structure::{self, StructurePlan, StructureSnapshot},
 };
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
@@ -157,15 +157,20 @@ impl ApplyReview {
             let mut stop = stop.clone();
             let route = owner.route.clone();
             runtime.spawn(async move {
+                if let Err(error) = plan.require_applicable(route.project()) {
+                    return WriteOutcome::Failed(error);
+                }
                 services
-                    .apply_structure(
+                    .run_exclusive(
                         &route,
                         &Uuid::new_v4().to_string(),
-                        &plan,
-                        30_000,
+                        move |session, cancel| {
+                            structure::apply(session, cancel, plan, Some(30_000))
+                        },
                         cancelled.closed(&mut stop),
                     )
                     .await
+                    .unwrap_or_else(WriteOutcome::Failed)
             })
         };
         let (send, delivery) = oneshot::channel();

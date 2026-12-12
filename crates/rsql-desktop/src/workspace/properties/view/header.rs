@@ -207,7 +207,7 @@ impl Panel {
     }
 
     fn title(&self, p: &Properties, cx: &App) -> Div {
-        let name = qualified(&p.object.schema, &p.object.name);
+        let name = p.dialect.qualified(&p.object.schema, &p.object.name);
         let tooltip = name.clone();
         let idle = cx.theme().muted_foreground.opacity(0.4);
         let fg = cx.theme().foreground;
@@ -274,6 +274,11 @@ impl Panel {
                     .filter(|(tab, _)| {
                         p.object.kind.is_table()
                             || matches!(tab, Tab::Overview | Tab::Ddl | Tab::Actions)
+                    })
+                    .filter(|(tab, _)| match tab {
+                        Tab::Structure => p.caps.structure_editor,
+                        Tab::Actions => p.caps.object_actions || p.object.kind.is_table(),
+                        _ => true,
                     })
                     .map(|(tab, glyph)| {
                         let label: SharedString = match tab {

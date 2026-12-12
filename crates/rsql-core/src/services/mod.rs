@@ -1,30 +1,17 @@
-#[cfg(feature = "structure")]
-mod command_notices;
+mod connect;
 mod connection_route;
-mod executions;
-mod metadata_session;
-pub mod notifications;
-mod pool_connection;
-pub mod pooled;
-mod query_session;
-mod write_session;
-pub use write_session::{WriteOutcome, run_guarded_write};
 #[cfg(feature = "structure")]
 pub mod extension_action;
+mod metadata_session;
+pub mod notifications;
 #[cfg(feature = "structure")]
 pub mod object_action;
-#[cfg(feature = "structure")]
-mod schema_version;
-mod session_cleanup;
+mod query_session;
 mod status;
-#[cfg(feature = "structure")]
-mod structure_apply;
-pub mod tls;
+mod write_session;
 
-pub use executions::QueryExecutions;
-pub use pool_connection::acquire_client;
-pub(crate) use query_session::run_until_closed;
 pub use query_session::{run_guarded_query, run_user_query};
+pub use rsql_driver::{ProjectTicket, executions::QueryExecutions, write::WriteOutcome};
 pub use status::ProjectConnectionStatus;
 
 use crate::{
@@ -34,40 +21,18 @@ use crate::{
     ssh::{SshTunnel, host_keys},
     storage::LocalDatabase,
 };
-use pooled::Pool;
+use rsql_driver::driver::{Connection, Driver, PoolUsage};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use tls::PgSslMode;
 use tokio::{
     sync::{Mutex, watch},
     task::JoinHandle,
 };
 
-type Pools = Arc<Mutex<BTreeMap<String, Arc<Pool>>>>;
-
-/// Identifies the lifetime of a project connection attempt or listener registration.
-#[derive(Clone)]
-pub struct ProjectTicket(watch::Receiver<()>, String);
-
-impl ProjectTicket {
-    pub fn same_generation(&self, other: &Self) -> bool {
-        self.0.same_channel(&other.0)
-    }
-    pub fn is_current(&self) -> bool {
-        self.0.has_changed().is_ok()
-    }
-
-    /// Wait for this project's route generation to retire, including prior retirement.
-    pub async fn retired(&self) {
-        let _ = self.0.clone().changed().await;
-    }
-}
-
 pub struct ApplicationServices {
     pub local_db: LocalDatabase,
-    pub clients: Pools,
-    pub meta_clients: Pools,
     pub executions: Arc<QueryExecutions>,
-    routes: Mutex<BTreeMap<String, (tokio_postgres::Config, PgSslMode)>>,
+    connections: Mutex<BTreeMap<String, Arc<dyn Connection>>>,
+    drivers: std::sync::Mutex<BTreeMap<String, &'static dyn Driver>>,
     pub virtual_cache: Arc<Mutex<VirtualCache>>,
     notify_handles: notifications::Listeners,
     ssh_tunnels: Mutex<BTreeMap<String, SshTunnel>>,
@@ -87,13 +52,6 @@ impl ApplicationServices {
     /// Initialize a caller-managed database, including in-memory stores and isolated fixtures.
     pub async fn new(local_db: libsql::Database) -> Result<Self, Error> {
         Self::initialize(LocalDatabase::from_database(local_db)).await
-    }
-
-    /// Acquire the profile before running any local SQLite initialization.
-    pub async fn acquire_profile(directory: impl AsRef<std::path::Path>) -> Result<Self, Error> {
-        let lease =
-            ProfileLease::acquire(directory).map_err(|e| Error::DatabaseError(e.to_string()))?;
-        Self::open_profile(Arc::new(lease)).await
     }
 
     pub async fn open_profile(lease: Arc<ProfileLease>) -> Result<Self, Error> {
@@ -133,10 +91,9 @@ impl ApplicationServices {
             virtual_cache,
             stopped,
             maintenance,
-            clients: Default::default(),
-            meta_clients: Default::default(),
             executions: Default::default(),
-            routes: Default::default(),
+            connections: Default::default(),
+            drivers: Default::default(),
             notify_handles: Default::default(),
             ssh_tunnels: Default::default(),
             ssh_host_keys: Default::default(),
@@ -162,7 +119,7 @@ impl ApplicationServices {
         if *self.stopped.borrow() {
             return Err(closed());
         }
-        Ok(ProjectTicket(
+        Ok(ProjectTicket::new(
             projects
                 .entry(project.to_owned())
                 .or_insert_with(|| watch::channel(()).0)
@@ -175,29 +132,32 @@ impl ApplicationServices {
         self.tickets
             .lock()
             .unwrap()
-            .get(&ticket.1)
-            .is_some_and(|sender| sender.subscribe().same_channel(&ticket.0))
+            .get(ticket.project())
+            .is_some_and(|sender| sender.subscribe().same_channel(ticket.generation()))
     }
 
-    /// Returns the published socket route, database hostname, and TLS policy for this project.
-    pub async fn active_route(
-        &self,
-        project: &str,
-    ) -> Result<(tokio_postgres::Config, PgSslMode), Error> {
-        let _guard = self.lifecycle.lock().await;
-        self.published_route(project).await
-    }
-
-    async fn published_route(
-        &self,
-        project: &str,
-    ) -> Result<(tokio_postgres::Config, PgSslMode), Error> {
-        self.routes
+    /// The open connection for `project`, or `ClientNotConnected`.
+    async fn connection(&self, project: &str) -> Result<Arc<dyn Connection>, Error> {
+        self.connections
             .lock()
             .await
             .get(project)
             .cloned()
             .ok_or_else(|| Error::ClientNotConnected(project.to_owned()))
+    }
+
+    /// The driver of `project`'s open connection.
+    pub fn driver(&self, project: &str) -> Option<&'static dyn Driver> {
+        self.drivers.lock().unwrap().get(project).copied()
+    }
+
+    pub(crate) async fn pool_usage(&self) -> PoolUsage {
+        self.connections
+            .lock()
+            .await
+            .values()
+            .map(|connection| connection.usage())
+            .fold(PoolUsage::default(), std::ops::Add::add)
     }
 
     pub async fn trust_host_key(&self, id: &str) -> Result<(), Error> {
@@ -244,12 +204,10 @@ impl ApplicationServices {
         self.tickets.lock().unwrap().remove(project);
         self.executions.cancel_project(project);
         self.drain_activity(Some(project)).await;
-        for pools in [&self.clients, &self.meta_clients] {
-            if let Some(pool) = pools.lock().await.remove(project) {
-                pool.close();
-            }
+        if let Some(connection) = self.connections.lock().await.remove(project) {
+            connection.close();
         }
-        self.routes.lock().await.remove(project);
+        self.drivers.lock().unwrap().remove(project);
         self.notify_handles.stop_project(project).await;
         if let Some(tunnel) = self.ssh_tunnels.lock().await.remove(project) {
             tunnel.close().await;
@@ -267,12 +225,10 @@ impl ApplicationServices {
         self.executions.shutdown();
         self.virtual_cache.lock().await.shutdown();
         self.drain_activity(None).await;
-        for pools in [&self.clients, &self.meta_clients] {
-            for pool in std::mem::take(&mut *pools.lock().await).into_values() {
-                pool.close();
-            }
+        for connection in std::mem::take(&mut *self.connections.lock().await).into_values() {
+            connection.close();
         }
-        self.routes.lock().await.clear();
+        self.drivers.lock().unwrap().clear();
         self.notify_handles.stop_all().await;
         for tunnel in std::mem::take(&mut *self.ssh_tunnels.lock().await).into_values() {
             tunnel.close().await;

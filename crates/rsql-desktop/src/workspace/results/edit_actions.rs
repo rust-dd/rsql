@@ -1,7 +1,7 @@
 use super::*;
 use rsql_core::{
-    postgres::mutation::apply_proven_mutations,
-    services::{WriteOutcome, run_guarded_write},
+    edit::{MutationReport, MutationRequest},
+    services::WriteOutcome,
 };
 use rsql_desktop::{
     execution::{Mode, RunSpec},
@@ -18,7 +18,7 @@ enum EditOutcome {
 }
 
 impl EditOutcome {
-    fn from_write(outcome: WriteOutcome<rsql_core::postgres::mutation::MutationReport>) -> Self {
+    fn from_write(outcome: WriteOutcome<MutationReport>) -> Self {
         use crate::workspace::diagnostic::bounded_message;
         match outcome {
             WriteOutcome::Committed {
@@ -168,6 +168,12 @@ impl Workspace {
         let scan_text = text.clone();
         let selected = selection.clone();
         let checked = target.clone();
+        let family = self
+            .session
+            .connections
+            .borrow()
+            .dialect(checked.route.project())
+            .family();
         let stopped = self.session.preflight_stop.subscribe();
         let worker = self.session.runtime.spawn_blocking(move || {
             let check = || {
@@ -178,8 +184,9 @@ impl Workspace {
                     Ok(())
                 }
             };
-            let relation =
-                super::review_target::selected_relation(&scan_text, selected, &checked, check)?;
+            let relation = super::review_target::selected_relation(
+                &scan_text, selected, &checked, family, check,
+            )?;
             Ok((EditSession::payload(&checked, &access, check)?, relation))
         });
         cx.spawn(async move |v, cx| {
@@ -256,22 +263,21 @@ impl Workspace {
                     );
                     let write = async move {
                         let (checks, close) = checks;
-                        let result = run_guarded_write(
-                            &services,
+                        let request = MutationRequest {
+                            expected: target.origin.relation.clone(),
+                            mapped: target.origin.output.clone(),
+                            current_relation: relation,
+                            mutations: batch,
+                            confirm: verifier::confirmer(checks),
+                        };
+                        let result = services.run_exclusive(
                             &target.route,
                             &operation.to_string(),
-                            30_000,
-                            async |tx| {
-                                apply_proven_mutations(
-                                    tx, &target.origin.relation, &target.origin.output, &relation, &batch,
-                                    |binding| verifier::confirm(checks.clone(), binding),
-                                ).await
-                            },
+                            move |session, abort| session.apply_mutations(abort, Some(30_000), request),
                             async {
                                 tokio::select! {_=cancel.changed()=>(),_=stopped.wait_for(|s|*s)=>()}
                             },
-                        ).await;
-                        drop(checks);
+                        ).await.unwrap_or_else(WriteOutcome::Failed);
                         drop(close);
                         result
                     };

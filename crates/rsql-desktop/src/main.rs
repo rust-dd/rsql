@@ -12,8 +12,10 @@ mod workspace;
 use std::process::ExitCode;
 
 fn run(arguments: Vec<std::ffi::OsString>) -> Result<(), String> {
-    if arguments == [formatter::FLAG] {
-        return formatter::child_main();
+    if let [flag, family] = arguments.as_slice()
+        && flag == formatter::FLAG
+    {
+        return formatter::child_main(family);
     }
     let path = match profile::select(arguments.iter().cloned(), profile::default_root) {
         Ok(path) => path,

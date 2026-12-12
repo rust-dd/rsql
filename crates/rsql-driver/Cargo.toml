@@ -1,0 +1,18 @@
+[package]
+name = "rsql-driver"
+version = "0.1.0"
+description = "Driver contract shared by RSQL database drivers"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+csv = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

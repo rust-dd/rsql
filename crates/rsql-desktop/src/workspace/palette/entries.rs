@@ -35,7 +35,8 @@ impl Workspace {
                     && self.profile_for(&tab.id) == p.profile
                     && p.ticket.as_ref().is_none_or(|t| t.is_current());
                 let mut can_cancel = tab.main.is_busy() || tab.right.is_busy();
-                if current && p.profile.is_some() {
+                if current && let Some(profile) = &p.profile {
+                    let explain = profile.capabilities().explain;
                     for (label, action) in [
                         ("Run Selection or Statement", execution::Action::Run),
                         ("Run Script", execution::Action::Script),
@@ -44,6 +45,11 @@ impl Workspace {
                     ] {
                         let side = execution_side(action, p.side);
                         if (side == Side::Main || tab.split)
+                            && (explain
+                                || !matches!(
+                                    action,
+                                    execution::Action::Explain | execution::Action::Analyze
+                                ))
                             && !rsql_desktop::sql::is_blank(&tab.pane(side).draft.text)
                         {
                             rows.push((label.into(), Execute(action)));
@@ -96,11 +102,15 @@ impl Workspace {
             if let Some(capture) = &p.schema_capture
                 && capture.current(self)
             {
+                let caps = capture.capabilities(self);
                 rows.extend(
                     admin::tools()
+                        .filter(|(kind, _)| admin::supported(kind, caps))
                         .map(|(kind, label)| (label.into(), Admin(kind, capture.clone()))),
                 );
-                rows.push(("Schema Diff".into(), Compare(capture.clone())));
+                if caps.schema_diff {
+                    rows.push(("Schema Diff".into(), Compare(capture.clone())));
+                }
             }
             if p.tab.is_some() {
                 rows.push(("Close tab".into(), Close));
@@ -126,11 +136,12 @@ impl Workspace {
                 ));
             }
             for profile in &profiles.profiles {
-                if self
-                    .navigation
-                    .status
-                    .get(&profile.id)
-                    .is_some_and(|status| status == "Connected")
+                if profile.capabilities().monitor
+                    && self
+                        .navigation
+                        .status
+                        .get(&profile.id)
+                        .is_some_and(|status| status == "Connected")
                     && let Some(capture) = catalog::Capture::new(self, &profile.id)
                 {
                     rows.push((
@@ -162,7 +173,9 @@ impl Workspace {
                     && let Some(capture) = catalog::Capture::new(self, &profile.id)
                 {
                     let capture = Rc::new(capture);
-                    if let Ok(Some(schemas)) = catalog.schema_names() {
+                    if profile.capabilities().erd
+                        && let Ok(Some(schemas)) = catalog.schema_names()
+                    {
                         rows.extend(schemas.iter().map(|schema| {
                             (
                                 format!("ERD {}/{schema}", profile.display_name()),
@@ -170,12 +183,19 @@ impl Workspace {
                             )
                         }));
                     }
-                    rows.extend(catalog.drafts(&profile.id).into_iter().map(|draft| {
-                        (
-                            draft.object.search_fields().0.to_owned(),
-                            Draft(capture.clone(), draft),
-                        )
-                    }));
+                    let dialect = profile.dialect();
+                    rows.extend(
+                        catalog
+                            .drafts(&profile.id)
+                            .into_iter()
+                            .filter(|draft| draft.object.sql(dialect).is_some())
+                            .map(|draft| {
+                                (
+                                    draft.object.search_fields().0.to_owned(),
+                                    Draft(capture.clone(), draft),
+                                )
+                            }),
+                    );
                 }
             }
             if root {

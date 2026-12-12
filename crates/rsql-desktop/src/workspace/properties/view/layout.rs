@@ -375,7 +375,10 @@ impl Panel {
                     .children(keys.iter().enumerate().map(|(i, key)| {
                         let capture = p.capture.clone();
                         let related = key.related.clone();
-                        let id = format!("Open {}", qualified(&related.schema, &related.name));
+                        let id = format!(
+                            "Open {}",
+                            p.dialect.qualified(&related.schema, &related.name)
+                        );
                         let table_name = if incoming { &key.source } else { &key.target };
                         // Source data cells use px-2 under px-3 headings.
                         let cell = |width, child: AnyElement| cell(width, child).px(px(8.));

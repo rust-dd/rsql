@@ -83,6 +83,8 @@ pub(super) struct Properties {
     recovery_summary: Option<String>,
     object: ObjectRef,
     pub(super) capture: Capture,
+    caps: rsql_core::capabilities::Capabilities,
+    dialect: &'static dyn rsql_core::dialect::Dialect,
     tab: Tab,
     sections: BTreeMap<Section, LoadState<Content>>,
     transfer: Option<(Uuid, oneshot::Sender<()>)>,
@@ -145,6 +147,8 @@ impl Workspace {
             copied: None,
             recovery_summary: None,
             modal: tokio::sync::watch::channel(()).0,
+            caps: capture.capabilities(self),
+            dialect: capture.dialect(self),
             capture,
             tab,
             sections: Default::default(),
@@ -292,8 +296,8 @@ impl Workspace {
                         _ = generation.changed() => (),
                     }
                 },
-                async |client| {
-                    properties::read_many(client, &svc, &object, &sections, &route).await
+                async |session| {
+                    properties::read_many(session, &svc, &object, &sections, &route).await
                 },
             )
             .await
@@ -346,8 +350,8 @@ impl Workspace {
         let job = self.session.runtime.spawn(async move {
             svc.run_metadata(&object.project, async {
                 tokio::select! { _ = cancelled => (), _ = stop.wait_for(|s| *s) => (), _ = generation.changed() => () }
-            }, async |client| {
-                properties::read_on(client, &svc, &object, section, &route).await
+            }, async |session| {
+                properties::read_on(session, &svc, &object, section, &route).await
             }).await
         });
         cx.spawn_in(w, async move |view, cx| {
@@ -391,6 +395,7 @@ impl Workspace {
         let p = self.properties.as_mut().unwrap();
         if let Ok(Content::Structure(draft)) = &mut result
             && p.editor.is_none()
+            && p.caps.structure_editor
             && let Some(draft) = draft.take()
         {
             let receiver = p.modal.subscribe();

@@ -11,14 +11,15 @@ mod foreign_choices;
 mod menu;
 mod refresh;
 mod tree;
-pub(super) use actions::{Action, Capture, copy_name, open_draft, select_sql};
+pub(super) use actions::{Action, Capture, copy_name, open_draft};
 
 use rsql_core::{
     ApplicationServices,
-    postgres::{
-        metadata_schema as meta, metadata_views_functions as objects,
-        schema_index::{SchemaIndex, load_schema_index},
+    catalog::{
+        index::SchemaIndex,
+        relation::{RelationKind, VisibleColumn},
     },
+    dialect::{Dialect, Draft},
 };
 use rsql_desktop::{
     connection::ConnectionProfile,
@@ -93,8 +94,8 @@ struct ColumnLeaf {
     primary: bool,
 }
 
-impl From<meta::VisibleColumn> for ColumnLeaf {
-    fn from(column: meta::VisibleColumn) -> Self {
+impl From<VisibleColumn> for ColumnLeaf {
+    fn from(column: VisibleColumn) -> Self {
         Self {
             number: column.number,
             name: column.name,
@@ -244,6 +245,12 @@ impl Workspace {
         self.retire_import_read(id, cx);
         self.invalidate_project_language(id, cx);
         self.navigation.catalog_serial += 1;
+        let tablespaces = self
+            .session
+            .connections
+            .borrow()
+            .capabilities(id)
+            .tablespaces;
         let catalog = self.navigation.catalogs.entry(id.into()).or_default();
         let mut nodes: Vec<_> = catalog
             .entries
@@ -262,7 +269,10 @@ impl Workspace {
         catalog.editor_attempts.clear();
         catalog.epoch = self.navigation.catalog_serial;
         catalog.generation.send_replace(());
-        nodes.extend([Node::Schemas, Node::Databases, Node::Tablespaces]);
+        nodes.extend([Node::Schemas, Node::Databases]);
+        if tablespaces {
+            nodes.push(Node::Tablespaces);
+        }
         for node in nodes {
             self.load_node(id, node, cx);
         }
@@ -418,10 +428,6 @@ impl PartialEq for CatalogDraft {
 }
 impl Eq for CatalogDraft {}
 
-fn literal(value: &str) -> String {
-    format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
-}
-
 impl DraftObject {
     pub(super) fn search_fields(&self) -> (&str, &str, &str) {
         match self {
@@ -439,34 +445,12 @@ impl DraftObject {
         }
     }
 
-    pub(super) fn sql(&self) -> String {
+    /// The statement this entry opens; `None` when `dialect` has none.
+    pub(super) fn sql(&self, dialect: &dyn Dialect) -> Option<String> {
         match self {
-            Self::Schema(name) => format!(
-                "SET search_path TO {};",
-                rsql_core::mutation::quote_ident(name)
-            ),
-            Self::Relation(o) => select_sql(&o.schema, &o.name),
-            Self::Function(object) => {
-                let Some(identity) = &object.routine_identity else {
-                    return "-- Routine identity is unavailable; refresh the catalog.".into();
-                };
-                let schema = literal(&object.schema);
-                let name = literal(&object.name);
-                let args = identity
-                    .argument_types
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let oid = identity.oid;
-                format!(
-                    "SELECT pg_catalog.pg_get_functiondef(p.oid)\n\
-                    FROM pg_catalog.pg_proc p\n\
-                    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace\n\
-                    WHERE n.nspname = {schema} AND p.proname = {name}\n  \
-                    AND p.oid = {oid} AND ARRAY(SELECT pg_catalog.unnest(p.proargtypes)) = ARRAY[{args}]::pg_catalog.oid[] AND p.prokind IN ('f','p','w');"
-                )
-            }
+            Self::Schema(name) => dialect.use_schema(name),
+            Self::Relation(o) => dialect.draft(Draft::Select, o),
+            Self::Function(o) => dialect.draft(Draft::RoutineDefinition, o),
         }
     }
 }

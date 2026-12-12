@@ -147,14 +147,6 @@ impl DatabaseSnapshot {
         self.stage.into_directory()
     }
 
-    pub fn byte_len(&self) -> u64 {
-        self.bytes
-    }
-
-    pub fn sha256(&self) -> Sha256Digest {
-        self.digest
-    }
-
     pub fn generation(&self) -> &SourceGeneration {
         &self.generation
     }
