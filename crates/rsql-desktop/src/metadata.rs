@@ -2,14 +2,11 @@ use std::future::Future;
 
 use rsql_core::{
     ApplicationServices, Error,
-    postgres::{
-        ObjectStats,
-        metadata_schema::{self as relations, StructureMetadata},
-        metadata_views_functions::{self as routines, RoutineMetadata},
-    },
+    catalog::{relation::StructureMetadata, routine::RoutineMetadata},
+    properties::ObjectStats,
 };
 
-pub use rsql_core::structure::{ObjectKind, ObjectRef};
+pub use rsql_core::object::{ObjectKind, ObjectRef};
 
 #[derive(Debug, Clone)]
 pub struct RoutineDetails {
@@ -29,25 +26,19 @@ pub async fn load_structure(
     cancelled: impl Future<Output = ()>,
 ) -> Result<StructureMetadata, Error> {
     services
-        .run_metadata(&object.project, cancelled, async |client| {
-            client
-                .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .await
-                .map_err(|e| Error::QueryFailed(e.to_string()))?;
-            let relation = relations::load_relation(client, &object.schema, &object.name).await?;
+        .run_metadata(&object.project, cancelled, async |session| {
+            session.begin_snapshot().await?;
+            let relation = session.load_relation(&object.schema, &object.name).await?;
             if ObjectRef::relation(&object.project, relation) != *object {
                 return Err(changed());
             }
-            if !relations::owns_relation(client, object.oid).await? {
+            if !session.owns_relation(object.oid).await? {
                 return Err(Error::QueryFailed(
                     "A complete structure editing baseline requires table ownership.".into(),
                 ));
             }
-            let structure = relations::load_structure(client, &object.schema, &object.name).await?;
-            client
-                .batch_execute("COMMIT")
-                .await
-                .map_err(|e| Error::QueryFailed(e.to_string()))?;
+            let structure = session.load_structure(&object.schema, &object.name).await?;
+            session.commit_snapshot().await?;
             Ok(structure)
         })
         .await
@@ -60,21 +51,15 @@ pub async fn load_routine(
 ) -> Result<RoutineDetails, Error> {
     let identity = object.routine_identity.as_ref().ok_or_else(changed)?;
     services
-        .run_metadata(&object.project, cancelled, async |client| {
-            client
-                .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .await
-                .map_err(|e| Error::QueryFailed(e.to_string()))?;
-            let routine = routines::resolve_routine(client, identity).await?;
+        .run_metadata(&object.project, cancelled, async |session| {
+            session.begin_snapshot().await?;
+            let routine = session.resolve_routine(identity).await?;
             if ObjectRef::routine(&object.project, routine.identity.clone()) != *object {
                 return Err(changed());
             }
-            let properties = routines::load_routine_info(client, identity).await?;
-            let definition = routines::generate_routine_ddl(client, identity).await?;
-            client
-                .batch_execute("COMMIT")
-                .await
-                .map_err(|e| Error::QueryFailed(e.to_string()))?;
+            let properties = session.load_routine_info(identity).await?;
+            let definition = session.generate_routine_ddl(identity).await?;
+            session.commit_snapshot().await?;
             Ok(RoutineDetails {
                 routine,
                 properties,

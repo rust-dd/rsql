@@ -1,5 +1,5 @@
 use super::{PropertyText, policy_line, trigger_line};
-use rsql_core::postgres::metadata_schema::{AttributeIdentity, ConstraintMetadata};
+use rsql_core::catalog::relation::{AttributeIdentity, ConstraintMetadata};
 
 pub enum DetailKind {
     Primary,

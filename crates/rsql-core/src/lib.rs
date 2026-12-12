@@ -1,22 +1,20 @@
 //! Query behavior and local storage shared by RSQL's desktop frontends.
 
-pub mod diff;
-pub mod error;
+pub mod drivers;
 pub mod metrics;
 pub mod migration;
-pub mod mutation;
-pub mod postgres;
-pub mod query;
 pub mod services;
 mod ssh;
 pub use services::ApplicationServices;
-#[cfg(feature = "structure")]
-pub mod sql;
 pub mod storage;
-#[cfg(feature = "structure")]
-pub mod structure;
 pub mod terminal;
 pub mod update;
-pub mod wire;
+
+pub use rsql_driver::{
+    admin, capabilities, catalog, dialect, driver, edit, erd, error, import, maintenance, monitor,
+    notify, object, properties, query, schema_diff, wire,
+};
+#[cfg(feature = "structure")]
+pub use rsql_pgsql::{sql, structure};
 
 pub use error::Error;

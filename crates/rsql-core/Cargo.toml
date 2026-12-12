@@ -8,23 +8,17 @@ license = "MIT"
 publish = false
 
 [features]
-structure = ["dep:deadpool", "dep:pg_query"]
+structure = ["rsql-pgsql/structure"]
 
 [dependencies]
-bytes = { workspace = true }
 chrono = { workspace = true }
-csv = { workspace = true }
-deadpool = { workspace = true, optional = true }
-deadpool-postgres = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 libsql = { workspace = true }
-native-tls = { workspace = true }
-pg_query = { workspace = true, optional = true }
 portable-pty = { workspace = true }
-postgres-native-tls = { workspace = true }
 rand = { workspace = true }
-rayon = { workspace = true }
+rsql-driver = { workspace = true }
+rsql-pgsql = { workspace = true }
 russh = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
@@ -33,7 +27,6 @@ sha2 = { workspace = true }
 sysinfo = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-tokio-postgres = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }

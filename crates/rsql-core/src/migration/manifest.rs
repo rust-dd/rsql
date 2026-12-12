@@ -139,28 +139,6 @@ fn read_ui<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LegacyUi, D::Er
 pub struct MigrationManifest(ManifestFields);
 
 impl MigrationManifest {
-    pub fn for_export(
-        snapshot: &super::DatabaseSnapshot,
-        source_app_version: &str,
-        created_at_unix_ms: u64,
-        ui: LegacyUi,
-    ) -> Result<Self, ManifestError> {
-        if source_app_version.trim().is_empty() {
-            return Err(ManifestError::InvalidManifest);
-        }
-        Ok(Self(ManifestFields {
-            format_version: MANIFEST_FORMAT,
-            snapshot_id: SnapshotId(Uuid::new_v4()),
-            source_app_version: source_app_version.into(),
-            created_at_unix_ms,
-            database_byte_len: NonZeroU64::new(snapshot.byte_len())
-                .ok_or(ManifestError::InvalidManifest)?,
-            database_sha256: snapshot.sha256(),
-            ui_sha256: ui.sha256(),
-            ui,
-        }))
-    }
-
     pub fn encode(&self) -> Result<Vec<u8>, ManifestError> {
         struct Limited(Vec<u8>);
         impl Write for Limited {

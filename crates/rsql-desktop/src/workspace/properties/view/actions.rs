@@ -81,9 +81,13 @@ impl Panel {
         cx: &App,
     ) -> Div {
         let mut out = stack().gap(px(12.));
-        if p.object.kind.is_table() {
+        let quick_actions = [Action::Select, Action::Count, Action::Latest]
+            .into_iter()
+            .filter(|a| p.object.kind.is_table() && a.offered(p.dialect, &p.object))
+            .collect::<Vec<_>>();
+        if !quick_actions.is_empty() {
             let mut quick = line().gap(px(8.));
-            for a in [Action::Select, Action::Count, Action::Latest] {
+            for a in quick_actions {
                 let object = p.object.clone();
                 let capture = p.capture.clone();
                 quick = quick.child(
@@ -105,7 +109,7 @@ impl Panel {
             );
         }
         out = out.children(outcome);
-        if p.action.retired {
+        if p.action.retired || !p.caps.object_actions {
             return out;
         }
         if p.preserve() {

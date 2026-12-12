@@ -1,24 +1,13 @@
-use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use libsql::Connection;
-use tokio_postgres::Config;
+use rsql_driver::driver::{Driver, Target};
 
-use super::pool_connection::{create_pg_pool, full_error_chain};
 use crate::error::Error;
-use crate::services::tls::PgSslMode;
 use crate::ssh::host_keys::{self, HostKeyApprovals};
 use crate::ssh::{self, SshConnection, SshTunnel, TunnelError};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
-
-pub(crate) struct DbTarget<'a> {
-    pub user: &'a str,
-    pub password: &'a str,
-    pub database: &'a str,
-    pub host: &'a str,
-    pub port: u16,
-}
 
 pub(crate) struct SshTarget {
     pub host: String,
@@ -47,21 +36,15 @@ impl SshTarget {
     }
 }
 
-/// The settings to reach `db` with, through a new SSH tunnel when `ssh` is set.
+/// `target` as Connect would reach it, through a new SSH tunnel when `ssh` is set.
 pub(crate) async fn open_route(
     local_db: &Connection,
     approvals: &HostKeyApprovals,
-    db: &DbTarget<'_>,
+    mut target: Target,
     ssh: Option<&SshTarget>,
-) -> Result<(Config, Option<SshTunnel>), Error> {
-    let mut cfg = Config::new();
-    cfg.user(db.user)
-        .password(db.password)
-        .dbname(db.database)
-        .host(db.host);
+) -> Result<(Target, Option<SshTunnel>), Error> {
     let Some(ssh) = ssh else {
-        cfg.port(db.port);
-        return Ok((cfg, None));
+        return Ok((target, None));
     };
 
     let expected = host_keys::known_fingerprint(local_db, &ssh.host, ssh.port).await?;
@@ -73,7 +56,7 @@ pub(crate) async fn open_route(
         key_path: ssh.key_path.as_deref(),
         expected_fingerprint: expected.clone(),
     };
-    let tunnel = match ssh::start_tunnel(&connection, db.host, db.port).await {
+    let tunnel = match ssh::start_tunnel(&connection, &target.host, target.port).await {
         Ok(tunnel) => tunnel,
         Err(TunnelError::HostKey(fingerprint)) => {
             let challenge = approvals
@@ -85,39 +68,24 @@ pub(crate) async fn open_route(
         }
         Err(error) => return Err(Error::ConnectionFailed(error.to_string())),
     };
-    // The socket goes to the tunnel, while TLS still verifies the database's own host name.
-    cfg.hostaddr(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        .port(tunnel.local_port);
-    Ok((cfg, Some(tunnel)))
+    target.tunnel_port = Some(tunnel.local_port);
+    Ok((target, Some(tunnel)))
 }
 
-/// Connects over the route Connect would use, then closes the pool and the tunnel.
+/// Connects over the route Connect would use, then closes the connection and the tunnel.
 pub(crate) async fn test_connection(
     local_db: &Connection,
     approvals: &HostKeyApprovals,
-    db: &DbTarget<'_>,
-    ssl: PgSslMode,
+    driver: &dyn Driver,
+    target: Target,
     ssh: Option<&SshTarget>,
 ) -> Result<String, Error> {
-    let (cfg, tunnel) = open_route(local_db, approvals, db, ssh).await?;
-    let version = tokio::time::timeout(TEST_TIMEOUT, server_version(&cfg, ssl))
+    let (target, tunnel) = open_route(local_db, approvals, target, ssh).await?;
+    let version = tokio::time::timeout(TEST_TIMEOUT, driver.test(target))
         .await
         .unwrap_or_else(|_| Err(Error::ConnectionFailed("Connection test timed out".into())));
     if let Some(tunnel) = tunnel {
         tunnel.close().await;
     }
     version
-}
-
-async fn server_version(cfg: &Config, ssl: PgSslMode) -> Result<String, Error> {
-    let pool = create_pg_pool(cfg, ssl, 1)?;
-    let client = pool
-        .get()
-        .await
-        .map_err(|error| Error::ConnectionFailed(full_error_chain(&error)))?;
-    let row = client
-        .query_one("SELECT version()", &[])
-        .await
-        .map_err(|error| Error::ConnectionFailed(error.to_string()))?;
-    Ok(row.get(0))
 }

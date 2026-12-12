@@ -36,7 +36,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if capture.current(self) {
+        if capture.current(self) && capture.capabilities(self).schema_diff {
             self.update_documents(w, cx, |docs| {
                 docs.open(Kind::SchemaDiff, Some(capture.project.clone()));
             });

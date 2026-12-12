@@ -2,10 +2,8 @@ use super::{
     DecodedPage,
     cell_input::{CellAccess, EditEligibility, EditIntent, Position},
 };
-use rsql_core::postgres::provenance::ForeignReference;
 use rsql_core::{
-    mutation::{MutationKind, RowMutation},
-    postgres::provenance::ResultOrigin,
+    edit::{ForeignReference, MutationKind, ResultOrigin, RowMutation},
     services::ProjectTicket,
     wire::Cell,
 };
@@ -164,6 +162,7 @@ impl EditTarget {
         &self,
         row: usize,
         col: usize,
+        dialect: &dyn rsql_core::dialect::Dialect,
         current: impl Fn() -> bool,
     ) -> Option<super::ForeignQuery> {
         let reference = self.foreign_keys.get(&col)?;
@@ -172,6 +171,7 @@ impl EditTarget {
             reference,
             page.get(row)?.get(col)?.as_deref()?,
             self.route.clone(),
+            dialect,
             current,
         )
     }

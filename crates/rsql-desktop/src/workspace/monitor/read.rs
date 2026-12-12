@@ -1,5 +1,5 @@
 use super::{catalog, model::*};
-use rsql_core::{ApplicationServices, Error, postgres::statistics_activity as pg};
+use rsql_core::{ApplicationServices, Error};
 use tokio::sync::watch;
 
 fn typed<T: TryFrom<Vec<String>, Error = Error>>(raw: Vec<Vec<String>>) -> Result<Vec<T>, Error> {
@@ -67,18 +67,18 @@ pub(super) async fn load(
         }
     };
     services
-        .run_metadata(&capture.project, cancelled, async |client| {
+        .run_metadata(&capture.project, cancelled, async |session| {
             if !capture.route.is_current() || !matches!(capture.generation.has_changed(), Ok(false))
             {
                 return Err(Error::ConnectionFailed("Connection changed".into()));
             }
             Ok(match lane {
-                Lane::Stats => Rows::Stats(pg::load_database_stats(client).await?),
-                Lane::Activity => Rows::Activity(typed(pg::load_activity(client).await?)?),
-                Lane::Tables => Rows::Tables(typed(pg::load_table_stats(client).await?)?),
-                Lane::Locks => Rows::locks(pg::load_active_locks(client).await?)?,
-                Lane::Indexes => Rows::indexes(pg::load_index_usage(client).await?)?,
-                Lane::Bloat => Rows::bloat(pg::load_table_bloat(client).await?)?,
+                Lane::Stats => Rows::Stats(session.load_database_stats().await?),
+                Lane::Activity => Rows::Activity(typed(session.load_activity().await?)?),
+                Lane::Tables => Rows::Tables(typed(session.load_table_stats().await?)?),
+                Lane::Locks => Rows::locks(session.load_active_locks().await?)?,
+                Lane::Indexes => Rows::indexes(session.load_index_usage().await?)?,
+                Lane::Bloat => Rows::bloat(session.load_table_bloat().await?)?,
             })
         })
         .await

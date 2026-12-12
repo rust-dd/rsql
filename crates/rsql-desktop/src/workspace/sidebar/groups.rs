@@ -1,6 +1,7 @@
 use super::menus::{DatabaseMenu, ServerMenu, action};
 use super::*;
 use gpui_kit::component::{Sizable, button::ButtonVariants, menu::ContextMenuExt};
+use gpui_kit::prelude::FluentBuilder;
 use row::{TreeRow, glyph, trailing};
 use std::collections::BTreeMap;
 
@@ -174,19 +175,23 @@ impl Workspace {
             glyph(IconName::Shield, 14., theme.muted_foreground),
         );
         let first_profile = first.clone();
-        block = block.child(
-            roles
-                .paint(format!("roles-{}", first.id), cx)
-                .on_click(cx.listener(move |v, _, w, cx| {
-                    if let Some(target) = &target {
-                        v.open_admin(Kind::Roles, target, w, cx);
-                    } else {
-                        v.connect_sidebar(first_profile.clone(), w, cx);
-                    }
-                })),
-        );
+        block = block.when(first.capabilities().roles, |block| {
+            block.child(
+                roles
+                    .paint(format!("roles-{}", first.id), cx)
+                    .on_click(cx.listener(move |v, _, w, cx| {
+                        if let Some(target) = &target {
+                            v.open_admin(Kind::Roles, target, w, cx);
+                        } else {
+                            v.connect_sidebar(first_profile.clone(), w, cx);
+                        }
+                    })),
+            )
+        });
         if let Some(profile) = connected {
             block.child(self.tablespace_tree(profile, cx))
+        } else if !first.capabilities().tablespaces {
+            block
         } else {
             let mut tablespaces = TreeRow::new(
                 1,

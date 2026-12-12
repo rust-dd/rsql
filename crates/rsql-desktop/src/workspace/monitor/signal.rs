@@ -4,7 +4,6 @@ use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
     label::Label,
 };
-use rsql_core::postgres::statistics_activity as pg;
 use theme::{confirm::confirm_footer, controls::compact_button};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,6 +71,14 @@ impl Rows {
 
 impl Panel {
     pub(super) fn signal_bar(&self, rows: &Rows, i: usize, cx: &Context<Self>) -> Option<Div> {
+        let caps = self
+            .session
+            .connections
+            .borrow()
+            .capabilities(&self.capture.project);
+        if !caps.cancel_backends {
+            return None;
+        }
         let target = rows.target(i)?;
         let busy = self.signal.is_some();
         let danger = cx.theme().danger;
@@ -170,8 +177,8 @@ impl Panel {
             };
             let terminate = signal == Signal::Terminate;
             services
-                .run_metadata(&capture.project, cancelled, async |client| {
-                    pg::signal_backend(client, pid, terminate).await
+                .run_metadata(&capture.project, cancelled, async |session| {
+                    session.signal_backend(pid, terminate).await
                 })
                 .await
                 .map_err(|e| e.to_string())

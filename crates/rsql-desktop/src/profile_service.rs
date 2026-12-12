@@ -111,7 +111,7 @@ impl ConnectionProfile {
     pub async fn test(&self, services: &ApplicationServices) -> Result<String, String> {
         self.check_route()?;
         services
-            .test_connection(self.database_key(), self.ssh())
+            .test_connection(&self.driver, self.database_key(), self.ssh())
             .await
             .map_err(|e| e.to_string())
     }
@@ -148,7 +148,11 @@ impl ConnectionProfile {
             ));
         }
         services
-            .connect_with_ticket(ticket, Some(saved.database_key()), saved.ssh())
+            .connect_with_ticket(
+                ticket,
+                Some((&saved.driver, saved.database_key())),
+                saved.ssh(),
+            )
             .await
             .map(|_| ())
     }

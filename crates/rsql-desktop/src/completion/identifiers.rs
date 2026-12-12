@@ -1,4 +1,4 @@
-use rsql_core::mutation::quote_ident;
+use rsql_core::dialect::Dialect;
 
 fn plain(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
@@ -8,15 +8,15 @@ fn plain(name: &str) -> bool {
         && KEYWORDS.binary_search(&name).is_err()
 }
 
-pub(super) fn quote(name: &str) -> String {
+pub(super) fn quote(dialect: &dyn Dialect, name: &str) -> String {
     if plain(name) {
         name.to_owned()
     } else {
-        quote_ident(name)
+        dialect.quote_ident(name)
     }
 }
 
-pub(super) fn alias(name: &str) -> String {
+pub(super) fn alias(dialect: &dyn Dialect, name: &str) -> String {
     let initials = name
         .split('_')
         .filter_map(|p| p.chars().next())
@@ -30,7 +30,7 @@ pub(super) fn alias(name: &str) -> String {
     if plain(&initials.to_ascii_lowercase()) {
         initials
     } else {
-        quote_ident(&initials)
+        dialect.quote_ident(&initials)
     }
 }
 

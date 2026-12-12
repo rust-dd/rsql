@@ -10,15 +10,12 @@ use gpui_kit::{
 };
 use model::{Filters, Section, Setting};
 use read::{Query, Rows};
-use rsql_core::postgres::{
-    extensions::EnumType,
-    roles_schema_objects::{DbGrant, PgRole, TableGrant},
-};
+use rsql_core::admin::{DbGrant, EnumType, PgRole, TableGrant};
 use theme::controls::compact_button;
 use uuid::Uuid;
 
 mod entries;
-pub(super) use entries::{PanelKey, name};
+pub(super) use entries::{PanelKey, name, supported};
 mod enums;
 mod extensions;
 mod grants;

@@ -152,44 +152,13 @@ pub async fn with_pool_usage(
     mut usage: SystemResourceUsage,
     app_state: &ApplicationServices,
 ) -> SystemResourceUsage {
-    let (query_open, query_available, query_max, query_waiting) = {
-        let clients = app_state.clients.lock().await;
-        let mut open = 0usize;
-        let mut available = 0usize;
-        let mut max = 0usize;
-        let mut waiting = 0usize;
-        for pool in clients.values() {
-            let status = pool.status();
-            open = open.saturating_add(status.size);
-            available = available.saturating_add(status.available);
-            max = max.saturating_add(status.max_size);
-            waiting = waiting.saturating_add(status.waiting);
-        }
-        (open, available, max, waiting)
-    };
-
-    let (meta_open, meta_available, meta_max, meta_waiting) = {
-        let clients = app_state.meta_clients.lock().await;
-        let mut open = 0usize;
-        let mut available = 0usize;
-        let mut max = 0usize;
-        let mut waiting = 0usize;
-        for pool in clients.values() {
-            let status = pool.status();
-            open = open.saturating_add(status.size);
-            available = available.saturating_add(status.available);
-            max = max.saturating_add(status.max_size);
-            waiting = waiting.saturating_add(status.waiting);
-        }
-        (open, available, max, waiting)
-    };
-
-    let total_open = query_open.saturating_add(meta_open);
-    let total_available = query_available.saturating_add(meta_available);
+    let pools = app_state.pool_usage().await;
+    let total_open = pools.open;
+    let total_available = pools.available;
 
     usage.db_connections_open = total_open;
-    usage.db_connections_max = query_max.saturating_add(meta_max);
-    usage.db_connections_waiting = query_waiting.saturating_add(meta_waiting);
+    usage.db_connections_max = pools.max;
+    usage.db_connections_waiting = pools.waiting;
     usage.db_connections_in_use = total_open.saturating_sub(total_available);
 
     usage

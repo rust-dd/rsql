@@ -8,10 +8,11 @@ use super::diagnostic::bounded_message;
 use super::*;
 use model::Preview;
 use rsql_core::{
-    postgres::roles_schema_objects::{
-        CsvRows, ImportTable, import_bound_csv, parse_csv_preview_checked,
+    import::{
+        ImportRequest, ImportTarget,
+        csv::{CsvRows, parse_csv_preview_checked},
     },
-    services::{ProjectTicket, WriteOutcome, run_guarded_write},
+    services::{ProjectTicket, WriteOutcome},
 };
 use std::{
     path::{Path, PathBuf},
@@ -29,7 +30,7 @@ pub(super) struct Dialog {
     project: String,
     schema: String,
     name: String,
-    target: Option<Arc<ImportTable>>,
+    target: Option<Arc<ImportTarget>>,
     picker: Picker,
     pending_picker: Option<Task<()>>,
     path: Option<PathBuf>,
@@ -90,7 +91,11 @@ impl Workspace {
             object.name.as_str(),
         );
         let oid = object.oid;
-        if self.importing() || !capture.current(self) || capture.project != object.project {
+        if self.importing()
+            || !capture.current(self)
+            || capture.project != object.project
+            || !capture.capabilities(self).csv_import
+        {
             return;
         }
         let route = capture.route.clone();
@@ -140,12 +145,12 @@ impl Workspace {
                             _ = generation.changed() => (),
                         }
                     },
-                    async |client| {
+                    async |session| {
                         if !read_route.is_current() {
                             return Err(rsql_core::Error::QueryFailed("Connection changed".into()));
                         }
-                        let target = ImportTable::load(client, &schema, &name).await?;
-                        if target.relation_oid() != oid {
+                        let target = session.load_import_target(&schema, &name).await?;
+                        if target.relation_oid != oid {
                             return Err(rsql_core::Error::QueryFailed(
                                 "Object identity changed; refresh the catalog".into(),
                             ));
