@@ -70,7 +70,8 @@ icon_assets!(
         SquarePen,
         PinOff,
         ArrowLeft,
-        Link2Off
+        Link2Off,
+        ChevronsDownUp
     ]
 );
 

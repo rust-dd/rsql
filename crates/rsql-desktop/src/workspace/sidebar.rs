@@ -1,5 +1,6 @@
 mod add_database;
 mod groups;
+mod header;
 mod menus;
 mod rename;
 pub(super) mod row;
@@ -135,48 +136,7 @@ impl Workspace {
             .border_color(theme.sidebar_border)
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
-            .child(
-                div()
-                    .id("connections-header")
-                    .test_support()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .h(px(48.))
-                    .px_3()
-                    .border_b_1()
-                    .border_color(theme.sidebar_border)
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(theme::controls::tracked("CONNECTIONS", 10., 0.1)),
-                    )
-                    .child(
-                        gpui_kit::base::Button::new("New connection")
-                            .accessibility_label("New connection")
-                            .size(px(24.))
-                            .rounded(px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .disabled(self.navigation.busy)
-                            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                            .hover(|s| {
-                                s.bg(if theme.is_dark() {
-                                    white().opacity(0.06)
-                                } else {
-                                    black().opacity(0.04)
-                                })
-                            })
-                            .child(Icon::new(IconName::Plus).size(px(12.)))
-                            .tooltip(|w, cx| Tooltip::new("New connection").build(w, cx))
-                            .on_click(cx.listener(|v, _, w, cx| {
-                                v.open_form(ConnectionProfile::default(), w, cx)
-                            })),
-                    ),
-            )
+            .child(self.connections_header(cx))
             .child(self.connections_sidebar(cx))
             .child(self.saved_sidebar(cx))
     }

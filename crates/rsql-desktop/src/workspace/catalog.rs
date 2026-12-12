@@ -157,6 +157,10 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
+    pub(super) fn collapse(&mut self) {
+        self.expanded.clear();
+    }
+
     fn is_expanded(&self, node: &Node) -> bool {
         // Default-open sections store a toggle only after an explicit collapse.
         self.expanded.contains(node)
