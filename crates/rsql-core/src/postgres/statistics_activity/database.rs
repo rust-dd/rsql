@@ -15,11 +15,11 @@ pub async fn load_activity(client: &Client) -> Result<Vec<Vec<String>>, Error> {
                  COALESCE(wait_event_type, '') AS wait_event_type,
                  COALESCE(wait_event, '') AS wait_event,
                  COALESCE(LEFT(query, 500), '') AS query,
-                 COALESCE(EXTRACT(EPOCH FROM (now() - query_start))::text, '0') AS duration_sec,
+                 COALESCE(GREATEST(EXTRACT(EPOCH FROM (now() - query_start)), 0)::text, '0') AS duration_sec,
                  COALESCE(backend_type, '') AS backend_type,
                  COALESCE(client_addr::text, 'local') AS client_addr
                FROM pg_stat_activity
-               WHERE datname = current_database()
+               WHERE datname = current_database() AND pid <> pg_backend_pid()
                ORDER BY state, query_start NULLS LAST"#,
             &[],
         )
@@ -129,7 +129,7 @@ pub async fn load_active_locks(client: &tokio_postgres::Client) -> Result<Vec<Ve
             COALESCE(c.relname, '') AS relation,
             COALESCE(n.nspname, '') AS schema,
             COALESCE(left(a.query, 200), '') AS query,
-            COALESCE(extract(epoch from now() - a.query_start)::text, '0') AS duration,
+            COALESCE(greatest(extract(epoch from now() - a.query_start), 0)::text, '0') AS duration,
             COALESCE(a.wait_event_type || ':' || a.wait_event, '') AS wait_event
          FROM pg_locks l
          JOIN pg_stat_activity a ON a.pid = l.pid
