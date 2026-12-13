@@ -8842,9 +8842,9 @@ checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
 name = "tree-sitter-postgres"
-version = "1.2.4"
+version = "19.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2552ec55c9813f358da70926587b2bbfceff6a7b75456b2ddf8abfb223dcf3a7"
+checksum = "ee003d98a669c14ae898130211c06d5978b3ec715d01414e9741f5233ce139e5"
 dependencies = [
  "cc",
  "tree-sitter-language",

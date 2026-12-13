@@ -69,7 +69,7 @@ tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync", "
 tokio-postgres = "0.7.18"
 tracing = "0.1.41"
 tree-sitter = "=0.26.13"
-tree-sitter-postgres = "=1.2.4"
+tree-sitter-postgres = "=19.0.0"
 tree-sitter-sequel = "=0.3.13"
 url = "2.5"
 uuid = { version = "1.18.1", features = ["v4"] }
