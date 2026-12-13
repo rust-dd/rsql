@@ -6,7 +6,7 @@ resolver = "3"
 
 [workspace.dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 block2 = "=0.6.2"
 bytes = "1"
 chrono = "0.4"

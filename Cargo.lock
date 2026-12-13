@@ -6927,7 +6927,7 @@ dependencies = [
 name = "rsql-core"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "chrono",
  "csv",
@@ -6966,7 +6966,7 @@ name = "rsql-desktop"
 version = "2.1.2"
 dependencies = [
  "alacritty_terminal",
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2 0.6.2",
  "chrono",
  "crc32fast",
