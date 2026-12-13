@@ -37,7 +37,7 @@ num-format = { version = "=0.4.4", default-features = false }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSWindow", "std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSBundle", "NSFormatter", "NSGeometry", "NSNumberFormatter", "NSString", "NSValue", "objc2-core-foundation", "std"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter", "block2", "std"] }
-object = { version = "=0.39.1", default-features = false }
+object = { version = "=0.40.0", default-features = false }
 percent-encoding = "2.3"
 pg_query = "=18.1.0"
 plist = { version = "=1.10.1", default-features = false }

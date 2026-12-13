@@ -6992,7 +6992,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
- "object 0.39.1",
+ "object 0.40.0",
  "percent-encoding",
  "plist",
  "png 0.18.1",
