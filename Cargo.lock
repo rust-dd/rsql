@@ -7047,6 +7047,7 @@ dependencies = [
  "deadpool-postgres",
  "futures-util",
  "native-tls",
+ "percent-encoding",
  "pg_query",
  "postgres-native-tls",
  "rsql-driver",
@@ -7055,6 +7056,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "url",
  "uuid",
 ]
 

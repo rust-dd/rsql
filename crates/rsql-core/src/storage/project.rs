@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 /// Column order of the details vector exchanged with the frontend, followed by `SERVER_ALIAS`.
 /// `select_projects` appends `legacy_id`, which only the id migration writes.
-const DETAIL_COLUMNS: [&str; 14] = [
+const DETAIL_COLUMNS: [&str; 15] = [
     "driver",
     "username",
     "password",
@@ -17,6 +17,7 @@ const DETAIL_COLUMNS: [&str; 14] = [
     "ssh_user",
     "ssh_password",
     "ssh_key_path",
+    "options",
     "name",
 ];
 

@@ -12,10 +12,10 @@ fn database_error(error: libsql::Error) -> Error {
 async fn saved_key(
     conn: &libsql::Connection,
     project_id: &str,
-) -> std::result::Result<(String, [String; 6]), Error> {
+) -> std::result::Result<(String, [String; 7]), Error> {
     let mut rows = conn
         .query(
-            "SELECT driver, username, password, database, host, port, ssl FROM projects WHERE id = ?1",
+            "SELECT driver, username, password, database, host, port, ssl, options FROM projects WHERE id = ?1",
             libsql::params![project_id],
         )
         .await
@@ -32,7 +32,7 @@ async fn saved_key(
     ))
 }
 
-fn target(driver: &dyn Driver, key: &[String; 6]) -> Target {
+fn target(driver: &dyn Driver, key: &[String; 7]) -> Target {
     Target {
         user: key[0].clone(),
         password: key[1].clone(),
@@ -40,16 +40,17 @@ fn target(driver: &dyn Driver, key: &[String; 6]) -> Target {
         host: key[3].clone(),
         port: key[4].parse().unwrap_or(driver.default_port()),
         tls: key[5].clone(),
+        options: serde_json::from_str(&key[6]).unwrap_or_default(),
         tunnel_port: None,
     }
 }
 
 impl ApplicationServices {
-    /// `key` is username, password, database, host, port and TLS mode for `driver`.
+    /// `key` is username, password, database, host, port, TLS mode and the options JSON for `driver`.
     pub async fn test_connection(
         &self,
         driver: &str,
-        key: [&str; 6],
+        key: [&str; 7],
         ssh: Option<Vec<String>>,
     ) -> Result<String, Error> {
         let mut stopped = self.stop_signal();
@@ -72,7 +73,7 @@ impl ApplicationServices {
     pub async fn connect(
         &self,
         project_id: &str,
-        key: Option<(&str, [&str; 6])>,
+        key: Option<(&str, [&str; 7])>,
         ssh: Option<Vec<String>>,
     ) -> Result<ProjectConnectionStatus, Error> {
         let ticket = self.project_ticket(project_id).await?;
@@ -82,7 +83,7 @@ impl ApplicationServices {
     pub async fn connect_with_ticket(
         &self,
         owner: &super::ProjectTicket,
-        key: Option<(&str, [&str; 6])>,
+        key: Option<(&str, [&str; 7])>,
         ssh: Option<Vec<String>>,
     ) -> Result<ProjectConnectionStatus, Error> {
         let project_id = owner.project();

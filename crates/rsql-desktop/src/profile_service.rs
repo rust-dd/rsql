@@ -44,12 +44,17 @@ impl ConnectionProfile {
     }
 
     pub fn check_form(&self) -> Result<(), String> {
-        for (field, value) in [
-            ("connection name", &self.name),
-            ("port", &self.port),
-            ("database user", &self.username),
+        let form = self.form();
+        for (field, value, required) in [
+            ("connection name", &self.name, true),
+            ("port", &self.port, form.is_none_or(|f| f.network)),
+            (
+                "database user",
+                &self.username,
+                form.is_none_or(|f| f.credentials),
+            ),
         ] {
-            if value.trim().is_empty() {
+            if required && value.trim().is_empty() {
                 return Err(format!("Enter a {field}."));
             }
         }
@@ -57,13 +62,21 @@ impl ConnectionProfile {
     }
 
     pub fn check_route(&self) -> Result<(), String> {
-        if self.host.trim().is_empty() {
-            return Err("Enter a PostgreSQL host.".into());
+        let driver = rsql_core::drivers::find(&self.driver).ok();
+        let network = driver.is_none_or(|d| d.form().network);
+        if network && self.host.trim().is_empty() {
+            let name = driver.map_or("database", |d| d.name());
+            return Err(format!("Enter a {name} host."));
         }
         if self.database.trim().is_empty() {
-            return Err("Enter a database name.".into());
+            return Err(match driver.map(|d| d.form()) {
+                Some(form) if !form.network => {
+                    format!("Enter a {}.", form.database_label.to_lowercase())
+                }
+                _ => "Enter a database name.".into(),
+            });
         }
-        if self.ssh_enabled == "true" && self.ssh_host.trim().is_empty() {
+        if network && self.ssh_enabled == "true" && self.ssh_host.trim().is_empty() {
             return Err("Enter an SSH host.".into());
         }
         Ok(())
@@ -97,7 +110,7 @@ impl ConnectionProfile {
         })
     }
 
-    fn database_key(&self) -> [&str; 6] {
+    fn database_key(&self) -> [&str; 7] {
         [
             &self.username,
             &self.password,
@@ -105,6 +118,7 @@ impl ConnectionProfile {
             &self.host,
             &self.port,
             &self.ssl,
+            &self.options,
         ]
     }
 

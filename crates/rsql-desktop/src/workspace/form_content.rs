@@ -235,28 +235,43 @@ impl Workspace {
                 self.trust_footer(key, cx),
             )
         } else {
+            let form = f.profile.form();
+            let network = form.is_none_or(|form| form.network);
+            let credentials = form.is_none_or(|form| form.credentials);
+            let url = form.is_some_and(|form| form.url_example.is_some());
+            let tls = form.is_none_or(|form| !form.tls_modes.is_empty());
             (
-                body.when(matches!(f.mode, Mode::New), |body| {
+                body.when(matches!(f.mode, Mode::New) && url, |body| {
                     body.child(f.url_fields(w, cx))
                 })
-                .child(fields::driver(&f.profile.driver, cx))
+                .child(f.driver_field(cx))
                 .child(f.field(Field::Name, w, cx))
-                .child(field_pair(f, Field::Host, Field::Port, px(16.), w, cx))
+                .when(network, |body| {
+                    body.child(field_pair(f, Field::Host, Field::Port, px(16.), w, cx))
+                })
                 .child(f.field(Field::Database, w, cx))
-                .child(f.field(Field::Username, w, cx))
-                .child(f.field(Field::Password, w, cx))
-                .child(f.ssl_field(cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .gap(px(8.))
-                        .child(f.ssh_field(w, cx))
-                        .when(f.profile.ssh_enabled == "true", |section| {
-                            section.child(ssh_panel(f, w, cx))
-                        }),
-                )
+                .when(credentials, |body| {
+                    body.child(f.field(Field::Username, w, cx)).child(f.field(
+                        Field::Password,
+                        w,
+                        cx,
+                    ))
+                })
+                .when(tls, |body| body.child(f.ssl_field(cx)))
+                .children(f.option_fields(w, cx))
+                .when(network, |body| {
+                    body.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .gap(px(8.))
+                            .child(f.ssh_field(w, cx))
+                            .when(f.profile.ssh_enabled == "true", |section| {
+                                section.child(ssh_panel(f, w, cx))
+                            }),
+                    )
+                })
                 .children(
                     f.feedback
                         .as_ref()
