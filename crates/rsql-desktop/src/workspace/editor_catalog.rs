@@ -1,6 +1,6 @@
 use super::{Catalog, Data, Load, Node, Workspace};
 use gpui_kit::Context;
-use rsql_core::dialect::Dialect;
+use rsql_core::{capabilities::Hierarchy, dialect::Dialect};
 use rsql_desktop::completion::{CatalogSnapshot, CompletionContext, ExpectedKind};
 use tokio::sync::watch;
 
@@ -29,17 +29,18 @@ impl Catalog {
         needed(context, snapshot).map(Node::Schema)
     }
 
-    fn snapshot(&self, dialect: &'static dyn Dialect) -> CatalogSnapshot {
+    fn snapshot(&self, (dialect, hierarchy): (&'static dyn Dialect, Hierarchy)) -> CatalogSnapshot {
         let schemas = match self.entries.get(&Node::Schemas) {
             Some(Load::Ready(Data::Names(names))) => names.clone(),
             _ => vec![],
         };
         let default_schema = schemas
             .iter()
-            .find(|s| s.as_str() == "public")
+            .find(|s| Some(s.as_str()) == hierarchy.default_schema)
             .or(schemas.first())
             .map(String::as_str)
-            .unwrap_or("public")
+            .or(hierarchy.default_schema)
+            .unwrap_or_default()
             .into();
         let indexes = self
             .entries
@@ -118,7 +119,7 @@ impl Workspace {
         else {
             return result;
         };
-        result.snapshot = catalog.snapshot(self.session.connections.borrow().dialect(id));
+        result.snapshot = catalog.snapshot(self.session.connections.borrow().language(id));
         let Some(node) = catalog.required_node(context, &result.snapshot) else {
             return result;
         };
@@ -158,7 +159,7 @@ impl Workspace {
         else {
             return (Default::default(), false);
         };
-        let snapshot = catalog.snapshot(self.session.connections.borrow().dialect(id));
+        let snapshot = catalog.snapshot(self.session.connections.borrow().language(id));
         let waiting = catalog
             .required_node(context, &snapshot)
             .is_some_and(|node| !matches!(catalog.entries.get(&node), Some(Load::Ready(_))));

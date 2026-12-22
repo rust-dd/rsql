@@ -42,3 +42,14 @@ impl Capabilities {
         tablespaces: true,
     };
 }
+
+/// How a server arranges its objects; the Connections tree mirrors it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hierarchy {
+    /// The server's other databases can be discovered and opened as profiles.
+    pub databases: bool,
+    /// Without schemas the tree lists the objects of the default schema, or else the first one.
+    pub schemas: bool,
+    /// The schema unqualified names resolve to, preferred when the catalog opens.
+    pub default_schema: Option<&'static str>,
+}

@@ -5,7 +5,7 @@ use icu_collator::{
 use icu_locale_core::Locale;
 use percent_encoding::percent_decode_str;
 use rsql_core::{
-    capabilities::Capabilities,
+    capabilities::{Capabilities, Hierarchy},
     dialect::{Dialect, GENERIC},
 };
 use std::collections::BTreeMap;
@@ -125,7 +125,20 @@ impl ConnectionProfile {
     pub fn dialect(&self) -> &'static dyn Dialect {
         dialect_of(&self.driver)
     }
+
+    pub fn hierarchy(&self) -> Hierarchy {
+        rsql_core::drivers::find(&self.driver)
+            .map(|driver| driver.hierarchy())
+            .unwrap_or(UNKNOWN_HIERARCHY)
+    }
 }
+
+/// The hierarchy of a profile whose driver this build does not know.
+const UNKNOWN_HIERARCHY: Hierarchy = Hierarchy {
+    databases: false,
+    schemas: true,
+    default_schema: None,
+};
 
 fn dialect_of(driver: &str) -> &'static dyn Dialect {
     rsql_core::drivers::find(driver)
@@ -160,6 +173,17 @@ impl Connections {
         self.resolve_id(id)
             .map(ConnectionProfile::dialect)
             .unwrap_or(&GENERIC)
+    }
+
+    pub fn hierarchy(&self, id: &str) -> Hierarchy {
+        self.resolve_id(id)
+            .map(ConnectionProfile::hierarchy)
+            .unwrap_or(UNKNOWN_HIERARCHY)
+    }
+
+    /// What the editor's catalog needs to know about the project's driver.
+    pub fn language(&self, id: &str) -> (&'static dyn Dialect, Hierarchy) {
+        (self.dialect(id), self.hierarchy(id))
     }
 
     pub fn from_rows(rows: BTreeMap<String, Vec<String>>) -> Self {

@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use rsql_driver::capabilities::Capabilities;
+use rsql_driver::capabilities::{Capabilities, Hierarchy};
 use rsql_driver::dialect::Dialect;
 use rsql_driver::driver::{Connection, Driver, Lane, PoolUsage, Session, Target};
 use rsql_driver::notify::Notification;
@@ -87,6 +87,14 @@ impl Driver for PgDriver {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::ALL
+    }
+
+    fn hierarchy(&self) -> Hierarchy {
+        Hierarchy {
+            databases: true,
+            schemas: true,
+            default_schema: Some("public"),
+        }
     }
 
     fn dialect(&self) -> &'static dyn Dialect {

@@ -204,6 +204,7 @@ impl Catalog {
         request: tokio::task::Id,
         node: Node,
         result: Result<Data, String>,
+        default_schema: Option<&str>,
     ) -> Option<String> {
         if !matches!(self.entries.get(&node),Some(Load::Pending(job)) if job.id==request) {
             return None;
@@ -211,7 +212,7 @@ impl Catalog {
         let warm = match (&node, &result) {
             (Node::Schemas, Ok(Data::Names(names))) => names
                 .iter()
-                .find(|s| s.as_str() == "public")
+                .find(|s| Some(s.as_str()) == default_schema)
                 .or(names.first())
                 .cloned(),
             _ => None,
@@ -251,6 +252,7 @@ impl Workspace {
             .borrow()
             .capabilities(id)
             .tablespaces;
+        let hierarchy = self.session.connections.borrow().hierarchy(id);
         let catalog = self.navigation.catalogs.entry(id.into()).or_default();
         let mut nodes: Vec<_> = catalog
             .entries
@@ -259,7 +261,9 @@ impl Workspace {
                 Node::Children(object, _) => catalog.is_expanded(&Node::Relation(object.clone())),
                 Node::Schema(_) => true,
                 Node::Section(schema, _) => {
-                    catalog.is_expanded(n) || catalog.is_expanded(&Node::Schema(schema.clone()))
+                    !hierarchy.schemas
+                        || catalog.is_expanded(n)
+                        || catalog.is_expanded(&Node::Schema(schema.clone()))
                 }
                 _ => catalog.is_expanded(n),
             })
@@ -269,7 +273,10 @@ impl Workspace {
         catalog.editor_attempts.clear();
         catalog.epoch = self.navigation.catalog_serial;
         catalog.generation.send_replace(());
-        nodes.extend([Node::Schemas, Node::Databases]);
+        nodes.push(Node::Schemas);
+        if hierarchy.databases {
+            nodes.push(Node::Databases);
+        }
         if tablespaces {
             nodes.push(Node::Tablespaces);
         }
@@ -329,6 +336,7 @@ impl Workspace {
                 .map_err(|e| e.to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()));
             let _ = view.update(cx, |v, cx| {
+                let hierarchy = v.session.connections.borrow().hierarchy(&id);
                 let Some(c) = v
                     .navigation
                     .catalogs
@@ -337,9 +345,14 @@ impl Workspace {
                 else {
                     return;
                 };
-                let warm = c.publish(request_id, node.clone(), result);
+                let warm = c.publish(request_id, node.clone(), result, hierarchy.default_schema);
                 let feedback = c.settle_feedback(&node);
                 if let Some(name) = warm {
+                    if !hierarchy.schemas {
+                        for (kind, _) in Section::LIST {
+                            v.load_node(&id, Node::Section(name.clone(), kind), cx);
+                        }
+                    }
                     v.load_node(&id, Node::Schema(name), cx);
                 }
                 if let Some(failed) = feedback {
