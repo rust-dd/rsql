@@ -10,6 +10,39 @@ pub enum TokenKind {
     Symbol,
 }
 
+/// The lexical rules of one SQL family.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Syntax {
+    /// `"name"` is an identifier; otherwise it is a string.
+    pub double_quoted_identifiers: bool,
+    pub backtick_identifiers: bool,
+    pub bracket_identifiers: bool,
+    /// A backslash escapes the next character in every quoted string.
+    pub backslash_escapes: bool,
+    /// `E'...'` strings take backslash escapes.
+    pub escape_strings: bool,
+    /// `$tag$ ... $tag$` strings.
+    pub dollar_quotes: bool,
+    pub hash_comments: bool,
+    pub nested_comments: bool,
+    /// `BEGIN ATOMIC ... END` routine bodies keep their inner semicolons.
+    pub atomic_bodies: bool,
+}
+
+impl Syntax {
+    pub const STANDARD: Self = Self {
+        double_quoted_identifiers: true,
+        backtick_identifiers: false,
+        bracket_identifiers: false,
+        backslash_escapes: false,
+        escape_strings: false,
+        dollar_quotes: false,
+        hash_comments: false,
+        nested_comments: false,
+        atomic_bodies: false,
+    };
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -33,6 +66,7 @@ fn ident_start(c: u8) -> bool {
 const CHECK_INTERVAL: usize = 8192;
 
 struct Scanner<'a, F> {
+    syntax: Syntax,
     bytes: &'a [u8],
     at: usize,
     next_check: usize,
@@ -82,7 +116,7 @@ where
         self.advance(2)?;
         while self.at < self.bytes.len() {
             match self.bytes.get(self.at..self.at + 2) {
-                Some(b"/*") => {
+                Some(b"/*") if self.syntax.nested_comments => {
                     self.advance(2)?;
                     depth += 1;
                 }
@@ -155,7 +189,9 @@ where
             return Ok(None);
         };
         let line_comment = self.bytes.get(start..start + 2) == Some(b"--");
-        let explicit = matches!(c, b'e' | b'E') && self.bytes.get(start + 1) == Some(&b'\'');
+        let explicit = self.syntax.escape_strings
+            && matches!(c, b'e' | b'E')
+            && self.bytes.get(start + 1) == Some(&b'\'');
         let escaped = c == b'\'' && self.after_escape && self.newline;
         if !line_comment {
             self.after_escape = explicit || escaped;
@@ -166,16 +202,35 @@ where
                 self.take_while(|v| !matches!(v, b'\r' | b'\n'))?;
                 (TokenKind::Comment, true)
             }
+            b'#' if self.syntax.hash_comments => {
+                self.take_while(|v| !matches!(v, b'\r' | b'\n'))?;
+                (TokenKind::Comment, true)
+            }
             b'/' if self.bytes.get(start + 1) == Some(&b'*') => {
                 (TokenKind::Comment, self.block_comment()?)
             }
-            b'\'' => (TokenKind::String, self.quoted(c, escaped)?),
-            b'"' => (TokenKind::QuotedIdentifier, self.quoted(c, false)?),
-            b'E' | b'e' if self.bytes.get(start + 1) == Some(&b'\'') => {
+            b'\'' => (
+                TokenKind::String,
+                self.quoted(c, escaped || self.syntax.backslash_escapes)?,
+            ),
+            b'"' if self.syntax.double_quoted_identifiers => {
+                (TokenKind::QuotedIdentifier, self.quoted(c, false)?)
+            }
+            b'"' => (
+                TokenKind::String,
+                self.quoted(c, self.syntax.backslash_escapes)?,
+            ),
+            b'`' if self.syntax.backtick_identifiers => {
+                (TokenKind::QuotedIdentifier, self.quoted(c, false)?)
+            }
+            b'[' if self.syntax.bracket_identifiers => {
+                (TokenKind::QuotedIdentifier, self.quoted(b']', false)?)
+            }
+            b'E' | b'e' if explicit => {
                 self.advance(1)?;
                 (TokenKind::String, self.quoted(b'\'', true)?)
             }
-            b'$' => self.dollar(start)?,
+            b'$' if self.syntax.dollar_quotes => self.dollar(start)?,
             b'0'..=b'9' => {
                 self.take_while(|v| v.is_ascii_digit())?;
                 (TokenKind::Integer, true)
@@ -199,10 +254,12 @@ where
 
 pub fn scan<E>(
     sql: &str,
+    syntax: Syntax,
     check: impl FnMut() -> Result<(), E>,
     mut emit: impl FnMut(Token) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut scanner = Scanner {
+        syntax,
         bytes: sql.as_bytes(),
         at: 0,
         next_check: 0,
@@ -217,13 +274,17 @@ pub fn scan<E>(
 }
 
 /// Byte ranges omit inter-token whitespace. An open quoted token or block comment extends to EOF.
-pub fn lex(sql: &str) -> Vec<Token> {
-    lex_with(sql, || Ok::<_, std::convert::Infallible>(())).unwrap()
+pub fn lex(sql: &str, syntax: Syntax) -> Vec<Token> {
+    lex_with(sql, syntax, || Ok::<_, std::convert::Infallible>(())).unwrap()
 }
 
-pub fn lex_with<E>(sql: &str, check: impl FnMut() -> Result<(), E>) -> Result<Vec<Token>, E> {
+pub fn lex_with<E>(
+    sql: &str,
+    syntax: Syntax,
+    check: impl FnMut() -> Result<(), E>,
+) -> Result<Vec<Token>, E> {
     let mut tokens = Vec::new();
-    scan(sql, check, |t| {
+    scan(sql, syntax, check, |t| {
         tokens.push(t);
         Ok(())
     })?;

@@ -119,7 +119,7 @@ fn sensitive_gap(left: &str, right: &str) -> bool {
 /// Returns a replacement only when the proposed layout preserves the original
 /// token stream and the `family` parser produces an equivalent syntax tree.
 pub fn format(sql: &str, family: SqlFamily) -> Result<String, String> {
-    let tokens = lex(sql);
+    let tokens = lex(sql, family.syntax());
     if tokens.iter().any(|t| {
         t.kind == TokenKind::Word
             && sql[t.range.clone()]
@@ -177,7 +177,7 @@ pub fn format(sql: &str, family: SqlFamily) -> Result<String, String> {
         ..Default::default()
     };
     let layout = sqlformat::format(&masked, &QueryParams::None, &options);
-    let proposed = lex(&layout);
+    let proposed = lex(&layout, family.syntax());
     if proposed.len() != tokens.len() {
         return Err(UNSAFE.into());
     }
@@ -209,7 +209,7 @@ pub fn format(sql: &str, family: SqlFamily) -> Result<String, String> {
         end = new.range.end;
     }
     out.push_str(&layout[end..]);
-    let after = lex(&out);
+    let after = lex(&out, family.syntax());
     if tokens.len() != after.len()
         || !tokens.iter().zip(after).all(|(old, new)| {
             let a = &sql[old.range.clone()];

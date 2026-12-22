@@ -12,9 +12,9 @@ pub mod update;
 
 pub use rsql_driver::{
     admin, capabilities, catalog, dialect, driver, edit, erd, error, import, maintenance, monitor,
-    notify, object, properties, query, schema_diff, wire,
+    notify, object, properties, query, schema_diff, sql, wire,
 };
 #[cfg(feature = "structure")]
-pub use rsql_pgsql::{sql, structure};
+pub use rsql_pgsql::structure;
 
 pub use error::Error;

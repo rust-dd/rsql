@@ -3,12 +3,15 @@
 use rsql_driver::dialect::{Dialect, Draft, SqlFamily};
 use rsql_driver::object::ObjectId;
 use rsql_driver::object::{ObjectKind, ObjectRef};
+use rsql_driver::sql::Syntax;
 
 use crate::mutation::quote_ident;
 
 pub struct PgDialect;
 
 pub static DIALECT: PgDialect = PgDialect;
+
+pub const SYNTAX: Syntax = SqlFamily::Postgres.syntax();
 
 fn literal(value: &str) -> String {
     format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"))

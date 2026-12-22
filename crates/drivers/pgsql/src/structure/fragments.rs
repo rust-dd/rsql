@@ -1,9 +1,10 @@
 use super::ValidationError;
-use crate::sql::{TokenKind, lex, statements};
+use crate::dialect::SYNTAX;
 use pg_query::{
     NodeEnum, ParseResult, ParserOptions,
     protobuf::{AlterTableCmd, AlterTableType},
 };
+use rsql_driver::sql::{TokenKind, lex, statements};
 use std::borrow::Cow;
 
 fn parse(sql: &str, label: &str) -> Result<ParseResult, ValidationError> {
@@ -12,7 +13,7 @@ fn parse(sql: &str, label: &str) -> Result<ParseResult, ValidationError> {
 }
 
 fn boundary<'a>(input: &'a str, label: &str) -> Result<Cow<'a, str>, ValidationError> {
-    let tokens = lex(input);
+    let tokens = lex(input, SYNTAX);
     if input.contains('\0')
         || tokens
             .iter()
@@ -89,7 +90,7 @@ pub(super) fn default(input: &str) -> Result<Cow<'_, str>, ValidationError> {
 }
 
 pub(super) fn statement(sql: &str) -> Result<(), ValidationError> {
-    if matches!(statements(sql).as_slice(), [s] if s.terminator == Some(sql.len() - 1))
+    if matches!(statements(sql, SYNTAX).as_slice(), [s] if s.terminator == Some(sql.len() - 1))
         && parse(sql, "structure statement")?.protobuf.stmts.len() == 1
     {
         Ok(())
