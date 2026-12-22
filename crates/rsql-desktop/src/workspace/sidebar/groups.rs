@@ -90,11 +90,9 @@ impl Workspace {
                 .push((profile, false));
         }
         let mut discovery_status = Vec::new();
-        for profile in group
-            .iter()
-            .copied()
-            .filter(|p| self.navigation.connection_status(&p.id) == Status::Connected)
-        {
+        for profile in group.iter().copied().filter(|p| {
+            p.hierarchy().databases && self.navigation.connection_status(&p.id) == Status::Connected
+        }) {
             let Some(catalog) = self.navigation.catalogs.get(&profile.id) else {
                 continue;
             };

@@ -6,7 +6,7 @@ use tokio::sync::{mpsc, watch};
 use crate::{
     Error,
     admin::Admin,
-    capabilities::Capabilities,
+    capabilities::{Capabilities, Hierarchy},
     catalog::Catalog,
     dialect::Dialect,
     edit::Edit,
@@ -81,6 +81,7 @@ pub trait Driver: Send + Sync {
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
     }
+    fn hierarchy(&self) -> Hierarchy;
     /// The SQL the desktop writes for this driver's connections.
     fn dialect(&self) -> &'static dyn Dialect;
     fn default_port(&self) -> u16;

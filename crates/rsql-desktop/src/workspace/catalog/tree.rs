@@ -44,13 +44,7 @@ impl Workspace {
             return row;
         }
         if let Node::Schema(schema) = &node {
-            for (kind, label) in Section::LIST {
-                let section = Node::Section(schema.clone(), kind);
-                if kind == Section::Tables || c.ready_count(&section) != Some(0) {
-                    row = row.child(self.catalog_row(p, section, label.into(), cx));
-                }
-            }
-            return row;
+            return row.children(self.schema_sections(p, schema, cx));
         }
         if matches!(c.entries.get(&node), Some(Load::Failed(_))) {
             return row;
@@ -372,15 +366,51 @@ impl Workspace {
         }
     }
 
+    fn schema_sections(
+        &self,
+        p: &ConnectionProfile,
+        schema: &str,
+        cx: &Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let c = &self.navigation.catalogs[&p.id];
+        Section::LIST
+            .into_iter()
+            .filter_map(|(kind, label)| {
+                let section = Node::Section(schema.into(), kind);
+                (kind == Section::Tables || c.ready_count(&section) != Some(0))
+                    .then(|| self.catalog_row(p, section, label.into(), cx))
+            })
+            .collect()
+    }
+
     pub(in crate::workspace) fn tree(&self, p: &ConnectionProfile, cx: &Context<Self>) -> Div {
         let catalog = &self.navigation.catalogs[&p.id];
+        let hierarchy = p.hierarchy();
         match catalog.schema_names() {
+            Ok(Some(schemas)) if !hierarchy.schemas => {
+                let shown = schemas
+                    .iter()
+                    .find(|s| Some(s.as_str()) == hierarchy.default_schema)
+                    .or(schemas.first());
+                div().children(
+                    shown
+                        .into_iter()
+                        .flat_map(|name| self.schema_sections(p, name, cx)),
+                )
+            }
             Ok(Some(schemas)) => div().children(
                 schemas
                     .iter()
                     .map(|name| self.catalog_row(p, Node::Schema(name.clone()), name.clone(), cx)),
             ),
-            _ => div().child(self.catalog_row(p, Node::Schemas, "Schemas".into(), cx)),
+            _ => {
+                let label = if hierarchy.schemas {
+                    "Schemas"
+                } else {
+                    "Objects"
+                };
+                div().child(self.catalog_row(p, Node::Schemas, label.into(), cx))
+            }
         }
     }
 
