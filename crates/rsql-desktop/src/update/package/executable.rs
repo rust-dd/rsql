@@ -23,7 +23,7 @@ pub(super) fn inspect(
     if !hdr.is_little_endian()
         || hdr.filetype(en) != MH_EXECUTE
         || hdr.cputype(en) != cpu
-        || hdr.cpusubtype(en) != subtype
+        || hdr.cpusubtype(en) != subtype.into()
         || cmds > super::HEADER_LIMIT
         || hdr.ncmds(en) > 4096
     {
@@ -52,7 +52,7 @@ pub(super) fn inspect(
                 .filter(|e| *e <= size)
                 .ok_or("Invalid segment range")?;
             if seg.segname.strip_suffix(&[0; 10]) == Some(b"__TEXT")
-                && seg.initprot.get(en) & 4 != 0
+                && seg.initprot.get(en).contains(VM_PROT_EXECUTE)
                 && text.replace(start..end).is_some()
             {
                 return Err("Duplicate text segment".into());
@@ -63,8 +63,8 @@ pub(super) fn inspect(
         {
             return Err("Duplicate executable entry".into());
         }
-        if let Some(build) = cmd
-            .build_version()
+        if let Some((build, _)) = cmd
+            .build_version(en)
             .map_err(|_| "Invalid Mach-O build metadata")?
             && (build.platform.get(en) != PLATFORM_MACOS
                 || os.replace(build.minos.get(en)).is_some())
@@ -73,11 +73,7 @@ pub(super) fn inspect(
         }
     }
     let min = os.ok_or("Missing Mach-O deployment target")?;
-    let floor = semver::Version::new(
-        (min >> 16).into(),
-        ((min >> 8) & 255).into(),
-        (min & 255).into(),
-    );
+    let floor = semver::Version::new(min.major().into(), min.minor().into(), min.update().into());
     if total != cmds
         || floor != artifact.minimum_os
         || !entry
