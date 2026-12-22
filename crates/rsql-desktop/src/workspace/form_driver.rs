@@ -7,25 +7,21 @@ use gpui_kit::component::{
     select::{Select, SelectItem},
 };
 use rsql_core::connection::OptionField;
-use rsql_core::driver::Driver;
 use std::collections::BTreeMap;
 
 pub(super) type DriverState = SelectState<SearchableVec<DriverChoice>>;
 
-#[derive(Clone, Copy)]
-pub(super) struct DriverChoice(&'static dyn Driver);
-
-impl PartialEq for DriverChoice {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.id() == other.0.id()
-    }
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct DriverChoice {
+    id: &'static str,
+    name: &'static str,
 }
 
 impl SelectItem for DriverChoice {
     type Value = Self;
 
     fn title(&self) -> SharedString {
-        self.0.name().into()
+        self.name.into()
     }
 
     fn value(&self) -> &Self::Value {
@@ -112,8 +108,10 @@ impl Workspace {
         let selected = drivers.iter().position(|d| d.id() == profile.driver);
         let choices = drivers
             .iter()
-            .copied()
-            .map(DriverChoice)
+            .map(|d| DriverChoice {
+                id: d.id(),
+                name: d.name(),
+            })
             .collect::<Vec<_>>();
         let state = cx.new(|cx| {
             SelectState::new(
@@ -125,27 +123,22 @@ impl Workspace {
         });
         subscriptions.push(cx.subscribe_in(&state, w, |view, _, event, w, cx| {
             if let SelectEvent::Confirm(Some(choice)) = event {
-                view.switch_driver(choice.0, w, cx);
+                view.switch_driver(choice.id, w, cx);
             }
         }));
         Some(state)
     }
 
     /// Reopens the form for `driver`, keeping what the user typed.
-    fn switch_driver(
-        &mut self,
-        driver: &'static dyn Driver,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn switch_driver(&mut self, driver: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         let Some(f) = self.navigation.form.as_ref().filter(|f| !f.saving) else {
             return;
         };
         let mode = f.mode;
-        let Some(mut draft) = self.draft(cx).filter(|d| d.driver != driver.id()) else {
+        let Some(mut draft) = self.draft(cx).filter(|d| d.driver != driver) else {
             return;
         };
-        draft.driver = driver.id().into();
+        draft.driver = driver.into();
         draft.options.clear();
         draft.apply_driver_defaults();
         self.open_connection_form(mode, draft, w, cx);
