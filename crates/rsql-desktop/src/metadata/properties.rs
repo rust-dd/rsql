@@ -176,7 +176,7 @@ async fn section_data(
             )
         }
         Section::Structure => {
-            let draft = if session.owns_relation(object.oid).await? {
+            let draft = if session.owns_relation(&object.id).await? {
                 let meta = session.load_structure(schema, name).await?;
                 let snapshot = crate::structure::StructureSnapshot::new(&object.project, meta);
                 Some(std::sync::Arc::new(snapshot.draft()))
@@ -274,7 +274,7 @@ async fn section_data(
                     ObjectKind::MaterializedView => RelationKind::MaterializedView,
                     _ => RelationKind::Table,
                 };
-                if object.kind.is_table() && !session.all_columns_visible(object.oid).await? {
+                if object.kind.is_table() && !session.all_columns_visible(&object.id).await? {
                     let action = if object.kind == ObjectKind::ForeignTable {
                         "the Columns tab in Properties"
                     } else {

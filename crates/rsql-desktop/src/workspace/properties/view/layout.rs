@@ -258,7 +258,12 @@ impl Panel {
                 )
             };
             body = body.child(
-                row(("index", index.oid as usize), cx).py(px(8.)).child(
+                row(
+                    ("index", rsql_desktop::metadata::element_key(&index.id)),
+                    cx,
+                )
+                .py(px(8.))
+                .child(
                     grid()
                         .w_full()
                         .child(cell(36., icon(glyph, 12., glyph_color)))

@@ -1,3 +1,4 @@
+use crate::oid::Oid;
 use std::collections::HashSet;
 
 use rsql_driver::erd::{ErdEntry, ErdSchema, ErdTable};
@@ -54,7 +55,7 @@ pub async fn load_erd(
         check().map_err(Error::QueryFailed)?;
         if columns.as_ref().is_ok_and(Vec::is_empty) {
             let classification = section(client, async {
-                meta::all_columns_visible(client, relation.oid).await
+                meta::all_columns_visible(client, relation.id.oid()).await
             })
             .await?;
             match classification {
@@ -82,7 +83,7 @@ pub async fn load_erd(
                 let mut declared = Vec::with_capacity(rows.len());
                 for row in rows {
                     check().map_err(Error::QueryFailed)?;
-                    if !internal.contains(&row.identity.oid) {
+                    if !internal.contains(&row.identity.id.oid()) {
                         declared.push(row);
                     }
                 }
@@ -98,7 +99,7 @@ pub async fn load_erd(
     }
     client.batch_execute("COMMIT").await.map_err(query_failed)?;
     Ok(Some(ErdSchema {
-        oid: namespace,
+        id: namespace.into(),
         entries,
     }))
 }

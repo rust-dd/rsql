@@ -1,3 +1,4 @@
+use crate::oid::Oid;
 use crate::postgres::metadata_schema::{RelationKind, load_relation};
 use crate::{
     error::{Error, query_failed},
@@ -12,7 +13,7 @@ pub(super) async fn generate(client: &Client, schema: &str, name: &str) -> Resul
             "Table DDL currently supports ordinary tables only".into(),
         ));
     }
-    let oid = relation.oid;
+    let oid = relation.id.oid();
     let topology = client.query_one(
         "SELECT c.relpersistence::text, c.relispartition OR EXISTS(SELECT 1 FROM pg_catalog.pg_inherits WHERE inhrelid = c.oid)
          FROM pg_catalog.pg_class c WHERE c.oid = $1", &[&oid]

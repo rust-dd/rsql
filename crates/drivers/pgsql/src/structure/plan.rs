@@ -2,6 +2,7 @@ use super::{
     EditId, ForeignKey, ForeignTarget, NewObject, StructureDraft, StructureSnapshot,
     ValidationError,
 };
+use crate::oid::Oid;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -118,9 +119,9 @@ impl StructureDraft {
             if index
                 .constraint
                 .as_ref()
-                .is_some_and(|c| constraints.contains(&c.oid))
+                .is_some_and(|c| constraints.contains(&c.id.oid()))
             {
-                indexes.push(index.oid);
+                indexes.push(index.id.oid());
             }
         }
         let mut namespaces = BTreeSet::from([snapshot.object().schema.clone()]);
@@ -205,7 +206,7 @@ impl ForeignChoices {
 impl From<crate::postgres::metadata_schema::StructureMetadata> for ForeignChoices {
     fn from(meta: crate::postgres::metadata_schema::StructureMetadata) -> Self {
         Self {
-            namespace: meta.namespace_oid,
+            namespace: meta.namespace_id.oid(),
             relation: meta.relation,
             columns: meta
                 .columns
@@ -268,7 +269,7 @@ impl StructureDraft {
                 .collect::<Result<Vec<_>, _>>()?;
             plan.foreign_identities.insert(
                 fk.key.name.clone(),
-                (target.namespace, target.relation.oid, attributes),
+                (target.namespace, target.relation.id.oid(), attributes),
             );
         }
         Ok(plan)

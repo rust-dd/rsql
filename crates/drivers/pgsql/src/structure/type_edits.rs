@@ -1,4 +1,5 @@
 use super::{Column, StructureDraft, StructurePlan, ValidationError};
+use crate::oid::Oid;
 use crate::{
     Error, error::query_failed, postgres::metadata_schema::ColumnCollation, session::PgSession,
 };
@@ -89,7 +90,7 @@ impl TypeEdit {
             && ((coll.preserve_explicitly && target.collation == 0)
                 || (!coll.preserve_explicitly
                     && target.collation != 0
-                    && target.collation != coll.oid))
+                    && target.collation != coll.id.oid()))
         {
             return Err(ValidationError(format!(
                 "Changing column {:?} to {:?} would lose its collation {}.{}. Choose a compatible type or explicitly change the collation in SQL.",

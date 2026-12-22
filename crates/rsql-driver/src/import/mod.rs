@@ -11,6 +11,7 @@ use crate::{
     Error,
     driver::{unsupported, unsupported_write},
     edit::Binding,
+    object::ObjectId,
     write::WriteOutcome,
 };
 
@@ -24,7 +25,7 @@ pub struct ImportColumnInfo {
 pub struct ImportTarget {
     pub schema: String,
     pub name: String,
-    pub relation_oid: u32,
+    pub relation_id: ObjectId,
     pub columns: Vec<ImportColumnInfo>,
     /// The driver's snapshot of the table; its import and checks verify it is still current.
     pub binding: Binding,

@@ -128,10 +128,10 @@ fn serialize(
     if positions.len() != graph.tables().len() {
         return Err(invalid_geometry());
     }
-    for &b in positions {
+    for b in positions {
         check()?;
-        if graph.table(b.table).is_none()
-            || lookup.insert(b.table, b).is_some()
+        if graph.table(&b.table).is_none()
+            || lookup.insert(&b.table, b).is_some()
             || !(b.width > 0. && b.height > 0.)
         {
             return Err(invalid_geometry());
@@ -144,7 +144,11 @@ fn serialize(
     }
     let geometry = |e: &Edge| {
         graph
-            .edge_geometry(e, lookup[&e.source.table], lookup[&e.target.table])
+            .edge_geometry(
+                e,
+                lookup[&e.source.table].clone(),
+                lookup[&e.target.table].clone(),
+            )
             .ok_or_else(invalid_geometry)
     };
     for e in graph.edges() {
@@ -205,9 +209,15 @@ fn serialize(
         check()?;
         write_edge(&mut out, graph, edge, geometry(edge)?, theme, current)?;
     }
-    for &b in positions {
+    for b in positions {
         check()?;
-        write_table(&mut out, b, graph.table(b.table).unwrap(), theme, current)?;
+        write_table(
+            &mut out,
+            b.clone(),
+            graph.table(&b.table).unwrap(),
+            theme,
+            current,
+        )?;
     }
     out.write_all(b"</svg>\n")?;
     String::from_utf8(out).map_err(io::Error::other)
@@ -265,17 +275,17 @@ fn write_edge(
         source_radius,
     } = geometry;
     let color = theme.muted_foreground;
-    let constraint = edge.id.constraint;
+    let constraint = &edge.id.constraint;
     let pair = edge.id.pair;
     write!(
         out,
         r#"<g id="fk-{constraint}-{pair}" opacity="0.7"><title>"#
     )?;
-    text(out, &graph.constraint_names[&constraint], current)?;
+    text(out, &graph.constraint_names[constraint], current)?;
     out.write_all(b": ")?;
-    text(out, &graph.column(edge.source).unwrap().name, current)?;
+    text(out, &graph.column(&edge.source).unwrap().name, current)?;
     out.write_all(" → ".as_bytes())?;
-    text(out, &graph.column(edge.target).unwrap().name, current)?;
+    text(out, &graph.column(&edge.target).unwrap().name, current)?;
     writeln!(
         out,
         r##"</title><path d="M {} {} C {} {} {} {} {} {}" fill="none" stroke="#{color:06x}" stroke-width="1.5" marker-end="url(#erd-arrow)"/><circle cx="{}" cy="{}" r="{source_radius}" fill="#{color:06x}"/></g>"##,

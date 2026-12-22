@@ -13,12 +13,19 @@ pub use state::{DiagramState, EdgeGeometry};
 use rsql_core::catalog::relation::{
     AttributeIdentity, ConstraintMetadata, RelationIdentity, VisibleColumn,
 };
+use rsql_core::object::ObjectId;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct TableId(pub u32);
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct TableId(pub ObjectId);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+impl TableId {
+    pub fn key(&self) -> usize {
+        crate::metadata::element_key(&self.0)
+    }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ColumnId {
     pub table: TableId,
     pub number: i16,
@@ -27,19 +34,19 @@ pub struct ColumnId {
 impl From<&AttributeIdentity> for ColumnId {
     fn from(value: &AttributeIdentity) -> Self {
         Self {
-            table: TableId(value.relation_oid),
+            table: TableId(value.relation_id.clone()),
             number: value.number,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct EdgeId {
-    pub constraint: u32,
+    pub constraint: ObjectId,
     pub pair: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Edge {
     pub id: EdgeId,
     pub source: ColumnId,
@@ -102,7 +109,7 @@ pub struct TableFailure {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchemaIdentity {
-    pub oid: u32,
+    pub id: ObjectId,
     pub name: String,
 }
 
@@ -114,7 +121,7 @@ pub struct SchemaGraph {
     column_index: HashMap<ColumnId, usize>,
     edges: Vec<Edge>,
     edge_index: HashMap<EdgeId, usize>,
-    constraint_names: HashMap<u32, String>,
+    constraint_names: HashMap<ObjectId, String>,
     connections: HashMap<TableId, Connections>,
     failures: std::sync::Arc<[TableFailure]>,
 }
@@ -134,7 +141,7 @@ impl SchemaGraph {
 
     fn visible(&self, attr: &AttributeIdentity) -> bool {
         let id = ColumnId::from(attr);
-        self.column(id)
+        self.column(&id)
             .is_some_and(|column| column.name == attr.name)
     }
 
@@ -144,20 +151,20 @@ impl SchemaGraph {
     pub fn tables(&self) -> &[Table] {
         &self.tables
     }
-    pub fn table(&self, id: TableId) -> Option<&Table> {
-        self.table_index.get(&id).map(|&i| &self.tables[i])
+    pub fn table(&self, id: &TableId) -> Option<&Table> {
+        self.table_index.get(id).map(|&i| &self.tables[i])
     }
-    pub fn column(&self, id: ColumnId) -> Option<&Column> {
+    pub fn column(&self, id: &ColumnId) -> Option<&Column> {
         self.column_index
-            .get(&id)
+            .get(id)
             .map(|&row| &self.tables[self.table_index[&id.table]].columns[row])
     }
 
     pub fn edges(&self) -> &[Edge] {
         &self.edges
     }
-    pub fn connections(&self, id: TableId) -> Option<&Connections> {
-        self.connections.get(&id)
+    pub fn connections(&self, id: &TableId) -> Option<&Connections> {
+        self.connections.get(id)
     }
     pub fn failures(&self) -> &[TableFailure] {
         &self.failures

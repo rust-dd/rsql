@@ -4,7 +4,7 @@ pub mod routine;
 
 use futures_util::future::BoxFuture;
 
-use crate::{Error, driver::unsupported};
+use crate::{Error, driver::unsupported, object::ObjectId};
 use index::SchemaIndex;
 use relation::{
     ConstraintMetadata, IndexMetadata, RelationIdentity, RelationKind, RelationSummary,
@@ -91,12 +91,12 @@ pub trait Catalog {
     }
 
     /// Whether the current user holds the relation owner's privileges.
-    fn owns_relation(&self, _oid: u32) -> BoxFuture<'_, Result<bool, Error>> {
+    fn owns_relation<'a>(&'a self, _id: &'a ObjectId) -> BoxFuture<'a, Result<bool, Error>> {
         unsupported("Relation ownership")
     }
 
     /// False when grants hide any of the relation's columns.
-    fn all_columns_visible(&self, _oid: u32) -> BoxFuture<'_, Result<bool, Error>> {
+    fn all_columns_visible<'a>(&'a self, _id: &'a ObjectId) -> BoxFuture<'a, Result<bool, Error>> {
         unsupported("Column visibility")
     }
 

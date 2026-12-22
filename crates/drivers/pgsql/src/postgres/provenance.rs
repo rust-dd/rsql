@@ -1,5 +1,6 @@
 //! Execution-time column origins for a single, already bound PostgreSQL cursor.
 use super::statistics_activity::FOREIGN_KEY_SQL;
+use crate::oid::Oid;
 use crate::{Error, error::query_failed};
 use tokio_postgres::{Client, GenericClient, types::Type};
 
@@ -37,7 +38,7 @@ pub async fn load_relation(
         return Ok(None);
     };
     Ok(Some(Relation {
-        oid: first.get(0),
+        id: first.get::<_, u32>(0).into(),
         schema: first.get(1),
         table: first.get(2),
         primary_key: first.get(3),
@@ -49,7 +50,7 @@ pub async fn load_relation(
                 number: r.get(5),
                 name: r.get(6),
                 writable: r.get(7),
-                type_id: r.get(8),
+                type_id: r.get::<_, u32>(8).into(),
                 modifier: r.get(9),
                 lossless: lossless_family(r.get(8)).is_some(),
             })
@@ -80,7 +81,7 @@ pub async fn describe_cursor(
         .columns()
         .iter()
         .map(|c| {
-            (c.table_oid() == Some(relation.oid))
+            (c.table_oid() == Some(relation.id.oid()))
                 .then(|| c.column_id())
                 .flatten()
                 .filter(|n| relation.attributes.iter().any(|a| a.number == *n))
@@ -103,7 +104,7 @@ pub async fn describe_cursor(
                     .attributes
                     .iter()
                     .find(|a| a.name == source_column)
-                    .and_then(|a| lossless_family(a.type_id));
+                    .and_then(|a| lossless_family(a.type_id.oid()));
                 ForeignReference {
                     source_column,
                     schema: r.get(2),

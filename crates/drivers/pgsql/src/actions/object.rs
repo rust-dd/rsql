@@ -1,5 +1,6 @@
 //! Captures and runs a reviewed action on one catalog object.
 
+use crate::oid::Oid;
 use rsql_driver::driver::Session;
 use rsql_driver::maintenance::{ActionOutcome, ObjectAction, object_changed as changed};
 use rsql_driver::object::{ObjectKind, ObjectRef};
@@ -101,7 +102,7 @@ impl ActionTarget {
             OR (NOT c.relisshared AND pg_catalog.pg_has_role(d.datdba,'USAGE')),
             c.relpersistence = 't' AND c.relnamespace <> pg_catalog.pg_my_temp_schema()
             FROM pg_catalog.pg_class c, pg_catalog.pg_database d WHERE c.oid=$1 AND d.datname=pg_catalog.current_database()",
-            &[&self.object.oid],
+            &[&self.object.id.oid()],
         ).await.map_err(query_failed)?;
         if row.get::<_, bool>(1) {
             return Err(Error::QueryFailed(
@@ -131,9 +132,9 @@ impl ActionTarget {
             let addr = tx.query_one(
                 "SELECT a.objid FROM pg_catalog.pg_identify_object_as_address('pg_catalog.pg_proc'::regclass,$1,0) i,
                 LATERAL pg_catalog.pg_get_object_address(i.type,i.object_names,i.object_args) a",
-                &[&r.oid],
+                &[&r.id.oid()],
             ).await.map_err(query_failed)?;
-            if addr.get::<_, u32>(0) != r.oid {
+            if addr.get::<_, u32>(0) != r.id.oid() {
                 return Err(changed());
             }
         } else {
@@ -145,7 +146,7 @@ impl ActionTarget {
             let locked = tx.query_one(
                 "SELECT EXISTS(SELECT FROM pg_catalog.pg_locks WHERE pid=pg_catalog.pg_backend_pid()
                  AND locktype='relation' AND relation=$1 AND granted)",
-                &[&o.oid],
+                &[&o.id.oid()],
             ).await.map_err(query_failed)?.get::<_,bool>(0);
             if !locked {
                 return Err(changed());
@@ -173,7 +174,7 @@ impl ActionTarget {
                 "SELECT FROM pg_catalog.pg_class WHERE oid=$1"
             };
             if tx
-                .query_opt(query, &[&o.oid])
+                .query_opt(query, &[&o.id.oid()])
                 .await
                 .map_err(query_failed)?
                 .is_some()

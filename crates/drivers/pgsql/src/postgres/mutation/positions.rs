@@ -1,6 +1,7 @@
 use super::{
     Error, Relation, RowMutation, ToSql, Transaction, cardinality_error, query_failed, quote_ident,
 };
+use crate::oid::Oid;
 use crate::postgres::text_param::{TextParam, captured_type};
 use std::collections::HashSet;
 use tokio_postgres::{Statement, types::Type};
@@ -68,7 +69,7 @@ pub(super) async fn open(
             .find(|a| a.number == *number)
             .ok_or_else(|| Error::QueryFailed("Primary key changed.".into()))?;
         let name = quote_ident(&attr.name);
-        types.push(captured_type(attr.type_id));
+        types.push(captured_type(attr.type_id.oid()));
         predicates.push(format!("{name} = ${}", i + 1));
         keys.push(format!("{name}::pg_catalog.text"));
     }

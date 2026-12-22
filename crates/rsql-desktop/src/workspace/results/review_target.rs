@@ -95,7 +95,7 @@ impl ReviewTarget {
         let text = state.text().clone();
         let target = target.clone();
 
-        let oid = target.origin.relation.oid;
+        let oid = target.origin.relation.id.clone();
         let scan_cancel = cancelled.clone();
         let scan_stop = stop.clone();
         let runtime = &workspace.session.runtime;
@@ -126,7 +126,7 @@ impl ReviewTarget {
                     async {
                         tokio::select! { _=cancelled.changed()=>(), _=stop.changed()=>() }
                     },
-                    async |session| session.relation_matches(&name, oid).await,
+                    async |session| session.relation_matches(&name, &oid).await,
                 )
                 .await;
             match found {

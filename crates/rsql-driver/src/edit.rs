@@ -8,6 +8,7 @@ use tokio::sync::watch;
 use crate::{
     Error,
     driver::{unsupported, unsupported_write},
+    object::ObjectId,
     write::WriteOutcome,
 };
 
@@ -17,7 +18,7 @@ pub struct Attribute {
     pub name: String,
     pub writable: bool,
     /// The driver's type identifier and modifier; a binding check compares them.
-    pub type_id: u32,
+    pub type_id: ObjectId,
     pub modifier: i32,
     /// Values of this type survive a text round trip exactly, so it can identify a row.
     pub lossless: bool,
@@ -25,7 +26,7 @@ pub struct Attribute {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Relation {
-    pub oid: u32,
+    pub id: ObjectId,
     pub schema: String,
     pub table: String,
     pub primary_key: Vec<i16>,
@@ -99,11 +100,11 @@ pub struct MutationRequest {
 }
 
 pub trait Edit {
-    /// Whether `name` currently resolves to the relation `oid`.
+    /// Whether `name` currently resolves to the relation `id`.
     fn relation_matches<'a>(
         &'a self,
         _name: &'a str,
-        _oid: u32,
+        _id: &'a ObjectId,
     ) -> BoxFuture<'a, Result<bool, Error>> {
         unsupported("Edit target checks")
     }

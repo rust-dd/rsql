@@ -39,9 +39,9 @@ impl Builder {
         if table.relation.schema != graph.schema.name {
             return Ok(());
         }
-        let id = TableId(table.relation.oid);
-        if !self.seen.insert(id) {
-            return Err(format!("Duplicate diagram relation OID {}", id.0));
+        let id = TableId(table.relation.id.clone());
+        if !self.seen.insert(id.clone()) {
+            return Err(format!("Duplicate diagram relation {}", id.0));
         }
         let failure = |section, message| TableFailure {
             table: table.relation.clone(),
@@ -66,10 +66,10 @@ impl Builder {
         for c in rows {
             check()?;
             let column = ColumnId {
-                table: id,
+                table: id.clone(),
                 number: c.number,
             };
-            graph.column_index.insert(column, columns.len());
+            graph.column_index.insert(column.clone(), columns.len());
             columns.push(Column {
                 id: column,
                 name: c.name,
@@ -79,15 +79,15 @@ impl Builder {
                 foreign: false,
             });
         }
-        graph.table_index.insert(id, graph.tables.len());
+        graph.table_index.insert(id.clone(), graph.tables.len());
         graph.tables.push(Table {
             identity: table.relation,
             columns,
         });
-        graph.connections.insert(id, Connections::default());
+        graph.connections.insert(id.clone(), Connections::default());
         for constraint in constraints {
             check()?;
-            if constraint.identity.relation_oid == id.0
+            if constraint.identity.relation_id == id.0
                 && let Some(key) = constraint.foreign_key
                 && key.target.schema == graph.schema.name
             {
@@ -112,17 +112,17 @@ impl Builder {
         check()?;
         let mut graph = self.graph;
         for (constraint, fk) in self.outgoing {
-            let source = TableId(constraint.relation_oid);
+            let source = TableId(constraint.relation_id);
             check()?;
-            let target = TableId(fk.target.oid);
-            if graph.table(target).is_none_or(|t| t.identity != fk.target) {
+            let target = TableId(fk.target.id.clone());
+            if graph.table(&target).is_none_or(|t| t.identity != fk.target) {
                 continue;
             }
             let first = graph.edges.len();
             for (pair, columns) in fk.columns.into_iter().enumerate() {
                 check()?;
-                if columns.source.relation_oid != source.0
-                    || columns.target.relation_oid != target.0
+                if columns.source.relation_id != source.0
+                    || columns.target.relation_id != target.0
                     || !graph.visible(&columns.source)
                     || !graph.visible(&columns.target)
                 {
@@ -130,26 +130,29 @@ impl Builder {
                 }
                 let edge = Edge {
                     id: EdgeId {
-                        constraint: constraint.oid,
+                        constraint: constraint.id.clone(),
                         pair,
                     },
                     source: (&columns.source).into(),
                     target: (&columns.target).into(),
                 };
-                for (column, neighbor) in [(edge.source, target), (edge.target, source)] {
+                for (column, neighbor) in [
+                    (edge.source.clone(), target.clone()),
+                    (edge.target.clone(), source.clone()),
+                ] {
                     let t = graph.table_index[&column.table];
                     graph.tables[t].columns[graph.column_index[&column]].foreign = true;
                     let connected = graph.connections.get_mut(&column.table).unwrap();
                     connected.neighbors.insert(neighbor);
-                    connected.edges.insert(edge.id);
+                    connected.edges.insert(edge.id.clone());
                 }
-                graph.edge_index.insert(edge.id, graph.edges.len());
+                graph.edge_index.insert(edge.id.clone(), graph.edges.len());
                 graph.edges.push(edge);
             }
             if graph.edges.len() > first {
                 graph
                     .constraint_names
-                    .insert(constraint.oid, constraint.name);
+                    .insert(constraint.id, constraint.name);
             }
         }
         graph.failures = self.failures.into();

@@ -1,3 +1,4 @@
+use crate::oid::Oid;
 use futures_util::future::BoxFuture;
 use rsql_driver::catalog::{
     Catalog, PolicyDetail, RuleDetail, TablespaceDetail, TriggerDetail,
@@ -8,6 +9,7 @@ use rsql_driver::catalog::{
     },
     routine::{RoutineIdentity, RoutineMetadata},
 };
+use rsql_driver::object::ObjectId;
 
 use super::super::PgSession;
 use crate::Error;
@@ -84,12 +86,12 @@ impl Catalog for PgSession {
         Box::pin(resolve_routine(self.client(), routine))
     }
 
-    fn owns_relation(&self, oid: u32) -> BoxFuture<'_, Result<bool, Error>> {
-        Box::pin(owns_relation(self.client(), oid))
+    fn owns_relation<'a>(&'a self, id: &'a ObjectId) -> BoxFuture<'a, Result<bool, Error>> {
+        Box::pin(owns_relation(self.client(), id.oid()))
     }
 
-    fn all_columns_visible(&self, oid: u32) -> BoxFuture<'_, Result<bool, Error>> {
-        Box::pin(all_columns_visible(self.client(), oid))
+    fn all_columns_visible<'a>(&'a self, id: &'a ObjectId) -> BoxFuture<'a, Result<bool, Error>> {
+        Box::pin(all_columns_visible(self.client(), id.oid()))
     }
 
     fn load_structure<'a>(

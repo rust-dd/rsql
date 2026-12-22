@@ -1,4 +1,5 @@
 use super::{EditId, Entry, ForeignTarget, NewObject, StructureDraft, ValidationError, sql};
+use crate::oid::Oid;
 use crate::postgres::metadata_schema::RelationKind;
 use std::collections::HashSet;
 
@@ -145,18 +146,18 @@ impl StructureDraft {
         let mut relations = HashSet::from([meta.relation.name.as_str()]);
         for c in &meta.constraints {
             check()?;
-            if c.kind != "p" && !self.is_dropped(EditId::Constraint(c.identity.oid)) {
+            if c.kind != "p" && !self.is_dropped(EditId::Constraint(c.identity.id.oid())) {
                 constraints.insert(c.identity.name.as_str());
             }
         }
         for i in &meta.indexes {
             check()?;
             if !i.primary
-                && !self.is_dropped(EditId::Index(i.oid))
+                && !self.is_dropped(EditId::Index(i.id.oid()))
                 && !i
                     .constraint
                     .as_ref()
-                    .is_some_and(|c| self.is_dropped(EditId::Constraint(c.oid)))
+                    .is_some_and(|c| self.is_dropped(EditId::Constraint(c.id.oid())))
             {
                 relations.insert(i.name.as_str());
             }
@@ -172,7 +173,7 @@ impl StructureDraft {
                 reserve(&mut constraints, &key.name, "constraint name")?;
                 reserve(&mut relations, &key.name, "relation name")?;
                 if let EditId::Constraint(oid) = pk.id
-                    && let Some(c) = meta.constraints.iter().find(|c| c.identity.oid == oid)
+                    && let Some(c) = meta.constraints.iter().find(|c| c.identity.id.oid() == oid)
                     && !sql::plain_primary(c, meta)
                 {
                     return Err(ValidationError(format!(

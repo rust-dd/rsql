@@ -127,7 +127,7 @@ pub async fn load_related_fk_details(
                 (&detail.4, &detail.5)
             };
             let related = RelationIdentity {
-                oid: r.get(9),
+                id: r.get::<_, u32>(9).into(),
                 kind: relation_kind(r.get(10))?,
                 schema: schema.clone(),
                 name: name.clone(),

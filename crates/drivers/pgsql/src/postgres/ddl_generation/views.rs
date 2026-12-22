@@ -1,3 +1,4 @@
+use crate::oid::Oid;
 use crate::postgres::metadata_schema::{RelationKind, load_relation};
 use crate::{
     error::{Error, query_failed},
@@ -22,7 +23,7 @@ pub(super) async fn generate(
             "Object is not the requested view kind".into(),
         ));
     }
-    let oid = relation.oid;
+    let oid = relation.id.oid();
     let row = client.query_one(
         "SELECT pg_catalog.pg_get_viewdef(c.oid, false), c.relispopulated,
                 COALESCE((SELECT string_agg(

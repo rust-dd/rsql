@@ -1,4 +1,5 @@
 use super::{EditId, Entry, StructureDraft, StructureSnapshot, ValidationError};
+use crate::oid::Oid;
 use crate::postgres::metadata_schema::{ConstraintMetadata, IndexMetadata};
 use std::str::FromStr;
 
@@ -121,8 +122,8 @@ pub enum StoredObject<'a> {
 impl<'a> StoredObject<'a> {
     pub fn id(self) -> EditId {
         match self {
-            Self::ForeignKey(c) | Self::Unique(c) => EditId::Constraint(c.identity.oid),
-            Self::Index(i) => EditId::Index(i.oid),
+            Self::ForeignKey(c) | Self::Unique(c) => EditId::Constraint(c.identity.id.oid()),
+            Self::Index(i) => EditId::Index(i.id.oid()),
         }
     }
     pub fn name(self) -> &'a str {
@@ -150,7 +151,7 @@ impl StructureSnapshot {
                 && !meta
                     .constraints
                     .iter()
-                    .any(|c| c.backing_index_oid == Some(i.oid))
+                    .any(|c| c.backing_index_id.as_ref() == Some(&i.id))
         });
         constraints.chain(indexes.map(StoredObject::Index))
     }

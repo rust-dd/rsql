@@ -27,7 +27,7 @@ impl Import for PgSession {
             Ok(ImportTarget {
                 schema: table.schema.clone(),
                 name: table.name.clone(),
-                relation_oid: table.relation_oid(),
+                relation_id: table.relation_oid().into(),
                 columns: table
                     .columns
                     .iter()

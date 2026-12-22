@@ -1,6 +1,7 @@
 //! PostgreSQL identifier quoting and the catalog's draft statements.
 
 use rsql_driver::dialect::{Dialect, Draft, SqlFamily};
+use rsql_driver::object::ObjectId;
 use rsql_driver::object::{ObjectKind, ObjectRef};
 
 use crate::mutation::quote_ident;
@@ -48,10 +49,10 @@ fn routine_definition(object: &ObjectRef) -> String {
     let args = identity
         .argument_types
         .iter()
-        .map(u32::to_string)
+        .map(ObjectId::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    let oid = identity.oid;
+    let oid = &identity.id;
     format!(
         "SELECT pg_catalog.pg_get_functiondef(p.oid)\n\
         FROM pg_catalog.pg_proc p\n\
@@ -89,7 +90,7 @@ fn relation_definition(object: &ObjectRef) -> String {
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.oid = {} AND c.relkind = '{kind}' AND n.nspname = {} AND c.relname = {};",
-        object.oid,
+        object.id,
         literal(&object.schema),
         literal(&object.name)
     )

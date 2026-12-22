@@ -4,6 +4,7 @@ use crate::{
     Error,
     catalog::relation::{ConstraintMetadata, RelationIdentity, VisibleColumn},
     driver::unsupported,
+    object::ObjectId,
 };
 
 /// A table's diagram input; a section that failed to load carries its error message.
@@ -24,7 +25,7 @@ pub enum ErdEntry {
 }
 
 pub struct ErdSchema {
-    pub oid: u32,
+    pub id: ObjectId,
     /// Tables in catalog order.
     pub entries: Vec<ErdEntry>,
 }

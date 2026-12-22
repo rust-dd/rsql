@@ -1,3 +1,5 @@
+use crate::object::ObjectId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RoutineKind {
     Function,
@@ -7,11 +9,11 @@ pub enum RoutineKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RoutineIdentity {
-    pub oid: u32,
+    pub id: ObjectId,
     pub schema: String,
     pub name: String,
     pub kind: RoutineKind,
-    pub argument_types: Vec<u32>,
+    pub argument_types: Vec<ObjectId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

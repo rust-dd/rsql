@@ -5,6 +5,7 @@ mod actions;
 pub mod dialect;
 pub mod error;
 pub mod mutation;
+pub mod oid;
 pub mod postgres;
 pub mod query;
 pub mod session;
