@@ -45,7 +45,7 @@ pub async fn load_schema_index(client: &Client, schema: &str) -> Result<SchemaIn
             let kind = indexed_kind(row.get::<_, String>(1).as_str())?;
             Some(IndexedRelation {
                 identity: Some(super::metadata_schema::RelationIdentity {
-                    oid: row.get(3),
+                    id: row.get::<_, u32>(3).into(),
                     schema: schema.into(),
                     name: row.get(0),
                     kind: super::metadata_schema::relation_kind(row.get(1)).ok()?,
@@ -106,7 +106,7 @@ pub async fn load_schema_index(client: &Client, schema: &str) -> Result<SchemaIn
             },
             identity: match row.get::<_, &str>(3) {
                 "f" | "w" => Some(super::metadata_views_functions::RoutineIdentity {
-                    oid: row.get(4),
+                    id: row.get::<_, u32>(4).into(),
                     schema: schema.into(),
                     name: row.get(0),
                     kind: if row.get::<_, &str>(3) == "w" {
@@ -114,7 +114,7 @@ pub async fn load_schema_index(client: &Client, schema: &str) -> Result<SchemaIn
                     } else {
                         super::metadata_views_functions::RoutineKind::Function
                     },
-                    argument_types: row.get(5),
+                    argument_types: crate::oid::ids(row.get(5)),
                 }),
                 _ => None,
             },

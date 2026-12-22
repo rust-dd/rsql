@@ -56,7 +56,7 @@ pub(crate) async fn relation_and_namespace(
         .ok_or_else(|| Error::QueryFailed(format!("Relation not found: {schema}.{name}")))?;
     Ok((
         RelationIdentity {
-            oid: row.get(0),
+            id: row.get::<_, u32>(0).into(),
             schema: schema.into(),
             name: name.into(),
             kind: relation_kind(row.get(1))?,
@@ -73,7 +73,7 @@ pub async fn load_structure(
     let (relation, namespace_oid) = relation_and_namespace(client, schema, table).await?;
     Ok(StructureMetadata {
         relation,
-        namespace_oid,
+        namespace_id: namespace_oid.into(),
         columns: load_columns_typed(client, schema, table).await?,
         constraints: super::load_constraints_typed(client, schema, table).await?,
         indexes: super::load_indexes_typed(client, schema, table).await?,
@@ -111,18 +111,18 @@ pub async fn load_columns_typed(
         .iter()
         .map(|r| ColumnMetadata {
             identity: AttributeIdentity {
-                relation_oid: r.get(0),
+                relation_id: r.get::<_, u32>(0).into(),
                 number: r.get(1),
                 name: r.get(2),
             },
-            type_oid: r.get(3),
+            type_id: r.get::<_, u32>(3).into(),
             type_modifier: r.get(4),
             formatted_type: r.get(5),
             nullable: super::nullable(r.get(6), r.get(12)),
             local_not_null: r.get(6),
             domain_not_null: r.get(12),
             collation: r.get::<_, Option<u32>>(13).map(|oid| ColumnCollation {
-                oid,
+                id: oid.into(),
                 schema: r.get(14),
                 name: r.get(15),
                 preserve_explicitly: r.get(16),
@@ -156,7 +156,7 @@ pub async fn load_relation_group(
         .map(|r| {
             Ok(RelationSummary {
                 identity: RelationIdentity {
-                    oid: r.get(0),
+                    id: r.get::<_, u32>(0).into(),
                     schema: schema.into(),
                     name: r.get(1),
                     kind: relation_kind(r.get(2))?,

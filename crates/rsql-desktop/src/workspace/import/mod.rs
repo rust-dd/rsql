@@ -90,7 +90,7 @@ impl Workspace {
             object.schema.as_str(),
             object.name.as_str(),
         );
-        let oid = object.oid;
+        let oid = object.id.clone();
         if self.importing()
             || !capture.current(self)
             || capture.project != object.project
@@ -150,7 +150,7 @@ impl Workspace {
                             return Err(rsql_core::Error::QueryFailed("Connection changed".into()));
                         }
                         let target = session.load_import_target(&schema, &name).await?;
-                        if target.relation_oid != oid {
+                        if target.relation_id != oid {
                             return Err(rsql_core::Error::QueryFailed(
                                 "Object identity changed; refresh the catalog".into(),
                             ));

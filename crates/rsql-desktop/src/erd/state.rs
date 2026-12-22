@@ -28,7 +28,7 @@ impl DiagramState {
         let mut positions = Vec::with_capacity(boxes.len());
         for (i, b) in boxes.iter().enumerate() {
             check()?;
-            index.insert(b.table, i);
+            index.insert(b.table.clone(), i);
             let shared =
                 previous.and_then(|p| p.index.get(&b.table).map(|&j| p.positions[j].clone()));
             positions.push(shared.unwrap_or_default());
@@ -50,7 +50,7 @@ impl DiagramState {
     }
 
     pub fn boxes(&self) -> impl Iterator<Item = TableBox> + '_ {
-        self.boxes.iter().map(|b| self.positioned(*b))
+        self.boxes.iter().map(|b| self.positioned(b.clone()))
     }
     fn positioned(&self, mut b: TableBox) -> TableBox {
         if let Some(pos) = *self.positions[self.index[&b.table]].lock().unwrap() {
@@ -59,12 +59,14 @@ impl DiagramState {
         b
     }
 
-    pub fn table_box(&self, id: TableId) -> Option<TableBox> {
-        self.index.get(&id).map(|&i| self.positioned(self.boxes[i]))
+    pub fn table_box(&self, id: &TableId) -> Option<TableBox> {
+        self.index
+            .get(id)
+            .map(|&i| self.positioned(self.boxes[i].clone()))
     }
 
-    pub fn move_table(&self, id: TableId, to: Point) -> bool {
-        let Some(&i) = self.index.get(&id) else {
+    pub fn move_table(&self, id: &TableId, to: Point) -> bool {
+        let Some(&i) = self.index.get(id) else {
             return false;
         };
         if !to.x.is_finite() || !to.y.is_finite() {
@@ -74,10 +76,10 @@ impl DiagramState {
         true
     }
 
-    pub fn geometry(&self, id: EdgeId) -> Option<EdgeGeometry> {
-        let edge = self.graph.edges.get(*self.graph.edge_index.get(&id)?)?;
-        let source = self.table_box(edge.source.table)?;
-        let target = self.table_box(edge.target.table)?;
+    pub fn geometry(&self, id: &EdgeId) -> Option<EdgeGeometry> {
+        let edge = self.graph.edges.get(*self.graph.edge_index.get(id)?)?;
+        let source = self.table_box(&edge.source.table)?;
+        let target = self.table_box(&edge.target.table)?;
         self.graph.edge_geometry(edge, source, target)
     }
 }

@@ -3,6 +3,7 @@ use super::structure::{
     RelationIdentity, relation_kind,
 };
 use crate::error::{Error, query_failed};
+use rsql_driver::object::ObjectId;
 use tokio_postgres::Client;
 
 pub async fn load_constraints_typed(
@@ -38,9 +39,9 @@ pub async fn load_constraints_typed(
             let foreign_key = if let Some(oid) = target_oid {
                 let targets = attributes(oid, r.get(12), r.get(13));
                 Some(ForeignKeyMetadata {
-                    referenced_index_oid: r.get(17),
+                    referenced_index_id: r.get::<_, u32>(17).into(),
                     target: RelationIdentity {
-                        oid,
+                        id: oid.into(),
                         schema: r.get(9),
                         name: r.get(10),
                         kind: relation_kind(r.get(11))?,
@@ -60,14 +61,14 @@ pub async fn load_constraints_typed(
             };
             Ok(ConstraintMetadata {
                 identity: ConstraintIdentity {
-                    oid: r.get(0),
-                    relation_oid: source_oid,
+                    id: r.get::<_, u32>(0).into(),
+                    relation_id: source_oid.into(),
                     name: r.get(2),
                 },
                 kind: r.get(3),
                 columns,
                 definition: r.get(4),
-                backing_index_oid: r.get(5),
+                backing_index_id: r.get::<_, Option<u32>>(5).map(ObjectId::from),
                 foreign_key,
             })
         })
@@ -79,7 +80,7 @@ fn attributes(relation_oid: u32, numbers: Vec<i16>, names: Vec<String>) -> Vec<A
         .into_iter()
         .zip(names)
         .map(|(number, name)| AttributeIdentity {
-            relation_oid,
+            relation_id: relation_oid.into(),
             number,
             name,
         })

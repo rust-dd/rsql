@@ -158,24 +158,27 @@ fn retain_after_failure(
         match failure.section {
             Section::Visibility => return Ok(false),
             Section::Columns => {
-                unread.insert(TableId(failure.table.oid), &failure.table);
+                unread.insert(TableId(failure.table.id.clone()), &failure.table);
             }
             Section::Constraints => (),
         }
     }
     for old in previous.tables() {
         request.check()?;
-        let id = TableId(old.identity.oid);
+        let id = TableId(old.identity.id.clone());
         if unread.get(&id).copied() == Some(&old.identity) {
             continue;
         }
-        if current.table(id).is_none_or(|t| t.identity != old.identity) {
+        if current
+            .table(&id)
+            .is_none_or(|t| t.identity != old.identity)
+        {
             return Ok(false);
         }
         for column in &old.columns {
             request.check()?;
             if current
-                .column(column.id)
+                .column(&column.id)
                 .is_none_or(|c| c.name != column.name)
             {
                 return Ok(false);

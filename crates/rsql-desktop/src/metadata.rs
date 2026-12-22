@@ -6,7 +6,19 @@ use rsql_core::{
     properties::ObjectStats,
 };
 
-pub use rsql_core::object::{ObjectKind, ObjectRef};
+pub use rsql_core::object::{ObjectId, ObjectKind, ObjectRef};
+
+/// An element key that is the id itself when the driver issued a number.
+pub fn element_key(id: &ObjectId) -> usize {
+    match id {
+        ObjectId::Number(value) => *value as usize,
+        ObjectId::Name(name) => {
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(name, &mut hasher);
+            std::hash::Hasher::finish(&hasher) as usize
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct RoutineDetails {
@@ -32,7 +44,7 @@ pub async fn load_structure(
             if ObjectRef::relation(&object.project, relation) != *object {
                 return Err(changed());
             }
-            if !session.owns_relation(object.oid).await? {
+            if !session.owns_relation(&object.id).await? {
                 return Err(Error::QueryFailed(
                     "A complete structure editing baseline requires table ownership.".into(),
                 ));

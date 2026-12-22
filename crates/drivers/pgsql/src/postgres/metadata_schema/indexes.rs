@@ -1,5 +1,6 @@
 use super::structure::{AttributeIdentity, ConstraintIdentity, IndexEntry, IndexMetadata};
 use crate::error::{Error, query_failed};
+use crate::oid::Oid;
 use tokio_postgres::Client;
 
 pub async fn load_indexes_typed(
@@ -30,12 +31,12 @@ pub async fn load_indexes_typed(
         .map_err(query_failed)?;
     let mut indexes: Vec<IndexMetadata> = Vec::new();
     for r in rows {
-        let oid = r.get(0);
-        let relation_oid = r.get(1);
-        if indexes.last().is_none_or(|i| i.oid != oid) {
+        let oid: u32 = r.get(0);
+        let relation_oid: u32 = r.get(1);
+        if indexes.last().is_none_or(|i| i.id.oid() != oid) {
             indexes.push(IndexMetadata {
-                oid,
-                relation_oid,
+                id: oid.into(),
+                relation_id: relation_oid.into(),
                 name: r.get(2),
                 unique: r.get(3),
                 primary: r.get(4),
@@ -44,8 +45,8 @@ pub async fn load_indexes_typed(
                 definition: r.get(7),
                 predicate: r.get(8),
                 constraint: r.get::<_, Option<u32>>(9).map(|oid| ConstraintIdentity {
-                    oid,
-                    relation_oid,
+                    id: oid.into(),
+                    relation_id: relation_oid.into(),
                     name: r.get(10),
                 }),
                 entries: Vec::new(),
@@ -58,7 +59,7 @@ pub async fn load_indexes_typed(
             .push(IndexEntry {
                 position: r.get(11),
                 column: r.get::<_, Option<i16>>(12).map(|number| AttributeIdentity {
-                    relation_oid,
+                    relation_id: relation_oid.into(),
                     number,
                     name: r.get(13),
                 }),

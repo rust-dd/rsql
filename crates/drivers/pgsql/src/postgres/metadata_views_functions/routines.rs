@@ -1,4 +1,5 @@
 use crate::error::{Error, query_failed};
+use crate::oid::Oid;
 use crate::postgres::ObjectStats;
 pub use rsql_driver::catalog::routine::{RoutineIdentity, RoutineKind, RoutineMetadata};
 use tokio_postgres::{Client, Row};
@@ -17,7 +18,7 @@ const ROUTINES: &str = "SELECT p.oid, n.nspname::pg_catalog.text, p.proname::pg_
 fn routine(row: &Row) -> RoutineMetadata {
     RoutineMetadata {
         identity: RoutineIdentity {
-            oid: row.get(0),
+            id: row.get::<_, u32>(0).into(),
             schema: row.get(1),
             name: row.get(2),
             kind: match row.get::<_, &str>(3) {
@@ -25,7 +26,7 @@ fn routine(row: &Row) -> RoutineMetadata {
                 "w" => RoutineKind::Window,
                 _ => RoutineKind::Function,
             },
-            argument_types: row.get(5),
+            argument_types: crate::oid::ids(row.get(5)),
         },
         identity_arguments: row.get(4),
         arguments: row.get(6),
@@ -56,7 +57,7 @@ pub async fn resolve_routine(
 ) -> Result<RoutineMetadata, Error> {
     let sql = format!("{ROUTINES} WHERE p.oid = $1 AND p.prokind IN ('f','p','w')");
     let item = client
-        .query_opt(&sql, &[&expected.oid])
+        .query_opt(&sql, &[&expected.id.oid()])
         .await
         .map_err(query_failed)?
         .map(|row| routine(&row));
@@ -94,7 +95,7 @@ pub async fn load_routine_info(
     expected: &RoutineIdentity,
 ) -> Result<ObjectStats, Error> {
     let item = resolve_routine(client, expected).await?;
-    let oid = item.identity.oid;
+    let oid = item.identity.id.oid();
     let mut fields = info(client, oid).await?;
     let is_sql = fields
         .iter()
@@ -154,7 +155,7 @@ pub async fn generate_routine_ddl(
     expected: &RoutineIdentity,
 ) -> Result<String, Error> {
     let item = resolve_routine(client, expected).await?;
-    definition(client, item.identity.oid).await
+    definition(client, item.identity.id.oid()).await
 }
 
 pub(crate) async fn definition(client: &Client, oid: u32) -> Result<String, Error> {
@@ -168,7 +169,7 @@ pub(crate) async fn legacy_definition(
     name: &str,
 ) -> Result<String, Error> {
     match lookup(client, schema, name).await? {
-        Some(routine) => definition(client, routine.identity.oid).await,
+        Some(routine) => definition(client, routine.identity.id.oid()).await,
         None => Ok(String::new()),
     }
 }

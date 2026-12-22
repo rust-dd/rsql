@@ -46,12 +46,13 @@ impl Panel {
         let cam = self.camera;
         let screen = |v| bounds.origin + cam.local(v);
         for edge in d.graph().edges() {
-            let Some(g) = d.geometry(edge.id) else {
+            let Some(g) = d.geometry(&edge.id) else {
                 continue;
             };
             let highlighted = self
                 .hover
-                .is_some_and(|id| id == edge.source.table || id == edge.target.table);
+                .as_ref()
+                .is_some_and(|id| *id == edge.source.table || *id == edge.target.table);
             let width = if highlighted { 2. } else { 1.5 };
             let start = screen(g.start);
             let end = screen(g.end);
@@ -105,8 +106,8 @@ impl Panel {
         w: &Window,
         cx: &App,
     ) -> Option<impl IntoElement + use<>> {
-        let source = &d.graph().column(edge.source)?.name;
-        let target = &d.graph().column(edge.target)?.name;
+        let source = &d.graph().column(&edge.source)?.name;
+        let target = &d.graph().column(&edge.target)?.name;
         let label: SharedString = format!("{source} → {target}").into();
         let mut style = w.text_style();
         style.font_family = cx.theme().mono_font_family.clone();

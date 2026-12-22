@@ -150,7 +150,7 @@ impl ApplyReview {
         let services = v.session.services.clone();
         let runtime = v.session.runtime.clone();
         let stop = v.session.preflight_stop.subscribe();
-        let namespace_oid = plan.snapshot().metadata().namespace_oid;
+        let namespace_oid = plan.snapshot().metadata().namespace_id.clone();
         let write = {
             let services = services.clone();
             let mut cancelled = owner.clone();
@@ -236,7 +236,7 @@ impl ApplyReview {
                     load_structure(&services, &object, cancelled.closed(&mut stop))
                         .await
                         .and_then(|meta| {
-                            if meta.namespace_oid == namespace_oid {
+                            if meta.namespace_id == namespace_oid {
                                 Ok(std::sync::Arc::new(StructureSnapshot::new(
                                     &object.project,
                                     meta,

@@ -1,8 +1,9 @@
+use crate::oid::Oid;
 use crate::{Error, error::query_failed, structure::StructurePlan};
 use tokio_postgres::Transaction;
 
 pub(super) async fn check(tx: &Transaction<'_>, plan: &StructurePlan) -> Result<(), Error> {
-    let relation = plan.snapshot().metadata().relation.oid;
+    let relation = plan.snapshot().metadata().relation.id.oid();
     if plan.requires_descendant_review
         && let Some(row) = tx
             .query_opt(

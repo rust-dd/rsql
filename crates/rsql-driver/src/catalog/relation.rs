@@ -1,3 +1,5 @@
+use crate::object::ObjectId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RelationKind {
     Table,
@@ -9,7 +11,7 @@ pub enum RelationKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RelationIdentity {
-    pub oid: u32,
+    pub id: ObjectId,
     pub schema: String,
     pub name: String,
     pub kind: RelationKind,
@@ -23,7 +25,7 @@ pub struct RelationSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributeIdentity {
-    pub relation_oid: u32,
+    pub relation_id: ObjectId,
     pub number: i16,
     pub name: String,
 }
@@ -42,7 +44,7 @@ pub struct VisibleColumn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnMetadata {
     pub identity: AttributeIdentity,
-    pub type_oid: u32,
+    pub type_id: ObjectId,
     pub type_modifier: i32,
     pub formatted_type: String,
     pub nullable: bool,
@@ -58,7 +60,7 @@ pub struct ColumnMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnCollation {
-    pub oid: u32,
+    pub id: ObjectId,
     pub schema: String,
     pub name: String,
     pub preserve_explicitly: bool,
@@ -66,8 +68,8 @@ pub struct ColumnCollation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstraintIdentity {
-    pub oid: u32,
-    pub relation_oid: u32,
+    pub id: ObjectId,
+    pub relation_id: ObjectId,
     pub name: String,
 }
 
@@ -79,8 +81,8 @@ pub struct ForeignKeyPair {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignKeyMetadata {
-    /// The target index PostgreSQL selected to enforce this reference (pg_constraint.conindid).
-    pub referenced_index_oid: u32,
+    /// The index the server selected to enforce this reference.
+    pub referenced_index_id: ObjectId,
     pub target: RelationIdentity,
     pub columns: Vec<ForeignKeyPair>,
     pub on_update: String,
@@ -95,7 +97,7 @@ pub struct ConstraintMetadata {
     /// Declared attribute keys only; expression keys remain in the definition and backing index.
     pub columns: Vec<AttributeIdentity>,
     pub definition: String,
-    pub backing_index_oid: Option<u32>,
+    pub backing_index_id: Option<ObjectId>,
     pub foreign_key: Option<ForeignKeyMetadata>,
 }
 
@@ -109,8 +111,8 @@ pub struct IndexEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexMetadata {
-    pub oid: u32,
-    pub relation_oid: u32,
+    pub id: ObjectId,
+    pub relation_id: ObjectId,
     pub name: String,
     pub unique: bool,
     pub primary: bool,
@@ -124,7 +126,7 @@ pub struct IndexMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructureMetadata {
-    pub namespace_oid: u32,
+    pub namespace_id: ObjectId,
     pub relation: RelationIdentity,
     pub columns: Vec<ColumnMetadata>,
     pub constraints: Vec<ConstraintMetadata>,

@@ -19,6 +19,7 @@ pub use object::{ObjectKind, ObjectRef};
 mod object;
 mod plan;
 mod rows;
+use crate::oid::Oid;
 use crate::postgres::metadata_schema::StructureMetadata;
 pub use plan::DroppedObject;
 pub use plan::{ForeignChoices, StructurePlan};
@@ -140,7 +141,7 @@ impl StructureDraft {
             .constraints
             .iter()
             .find(|c| c.kind == "p")
-            .map(|c| Entry::existing(EditId::Constraint(c.identity.oid), KeyColumns::from(c)));
+            .map(|c| Entry::existing(EditId::Constraint(c.identity.id.oid()), KeyColumns::from(c)));
         Self {
             snapshot,
             baseline: Arc::new(Baseline {

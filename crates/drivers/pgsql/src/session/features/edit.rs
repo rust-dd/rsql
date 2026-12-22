@@ -1,5 +1,7 @@
+use crate::oid::Oid;
 use futures_util::future::BoxFuture;
 use rsql_driver::edit::{Binding, Edit, MutationReport, MutationRequest};
+use rsql_driver::object::ObjectId;
 use rsql_driver::write::WriteOutcome;
 use tokio::sync::watch;
 
@@ -12,9 +14,9 @@ impl Edit for PgSession {
     fn relation_matches<'a>(
         &'a self,
         name: &'a str,
-        oid: u32,
+        id: &'a ObjectId,
     ) -> BoxFuture<'a, Result<bool, Error>> {
-        Box::pin(relation_matches(self.client(), name, oid))
+        Box::pin(relation_matches(self.client(), name, id.oid()))
     }
 
     fn binding_current<'a>(&'a self, binding: &'a Binding) -> BoxFuture<'a, Result<bool, Error>> {

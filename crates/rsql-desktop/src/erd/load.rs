@@ -18,7 +18,7 @@ pub(super) async fn load(
                 return Ok(None);
             };
             let mut builder = Builder::new(SchemaIdentity {
-                oid: schema.oid,
+                id: schema.id,
                 name: request.schema.clone(),
             });
             for entry in schema.entries {

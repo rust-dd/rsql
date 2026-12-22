@@ -30,7 +30,7 @@ impl Camera {
             f64::from(f32::from(d.y)) / self.zoom,
         )
     }
-    pub fn bounds(self, b: TableBox) -> Bounds<Pixels> {
+    pub fn bounds(self, b: &TableBox) -> Bounds<Pixels> {
         Bounds::new(
             self.local(b.origin),
             size(self.length(b.width), self.length(b.height)),
@@ -47,7 +47,7 @@ pub(super) fn extent(diagram: &DiagramState) -> World {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Gesture {
     Pan(Point<Pixels>),
     Table(TableId, World),
@@ -61,7 +61,7 @@ impl Panel {
         let local = at - self.viewport.origin;
         diagram
             .boxes()
-            .filter(|b| self.camera.bounds(*b).contains(&local))
+            .filter(|b| self.camera.bounds(b).contains(&local))
             .last()
     }
     pub(super) fn press(&mut self, at: Point<Pixels>, w: &mut Window, cx: &mut Context<Self>) {
@@ -71,7 +71,7 @@ impl Panel {
         };
         let local = at - self.viewport.origin;
         let hit = self.hit(at, diagram);
-        self.hover = hit.map(|b| b.table);
+        self.hover = hit.as_ref().map(|b| b.table.clone());
         self.gesture = Some(match hit {
             Some(b) => {
                 let world = self.camera.world(local);
@@ -96,8 +96,8 @@ impl Panel {
             self.gesture = None;
         }
         let local = e.position - self.viewport.origin;
-        match self.gesture {
-            Some(Gesture::Pan(offset)) => self.camera.pan = local - offset,
+        match &self.gesture {
+            Some(Gesture::Pan(offset)) => self.camera.pan = local - *offset,
             Some(Gesture::Table(id, offset)) => {
                 let p = self.camera.world(local);
                 diagram.move_table(

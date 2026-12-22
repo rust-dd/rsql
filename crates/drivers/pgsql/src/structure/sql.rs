@@ -2,6 +2,7 @@ use super::{
     Column, DroppedObject, EditId, Entry, ForeignTarget, KeyColumns, NewObject, StructureDraft,
     ValidationError, constraints::Group, fragments,
 };
+use crate::oid::Oid;
 use crate::{
     mutation::quote_ident,
     postgres::metadata_schema::{ColumnMetadata, ConstraintMetadata, StructureMetadata},
@@ -26,10 +27,10 @@ pub(super) fn plain_primary(constraint: &ConstraintMetadata, meta: &StructureMet
     if !fragments::equivalent(&raw, &format!("ALTER TABLE t ADD PRIMARY KEY ({cols});")) {
         return false;
     }
-    let Some(oid) = constraint.backing_index_oid else {
+    let Some(backing) = &constraint.backing_index_id else {
         return true;
     };
-    let Some(index) = meta.indexes.iter().find(|i| i.oid == oid) else {
+    let Some(index) = meta.indexes.iter().find(|i| i.id == *backing) else {
         return false;
     };
     // pg_get_constraintdef omits storage options which are present in pg_get_indexdef.
@@ -59,7 +60,7 @@ impl StructureDraft {
             for kind in ["f", "u"] {
                 for constraint in &meta.constraints {
                     check()?;
-                    let oid = constraint.identity.oid;
+                    let oid = constraint.identity.id.oid();
                     if constraint.kind == kind && self.removed.contains(&EditId::Constraint(oid)) {
                         drops.insert(sql.len(), DroppedObject::Constraint(oid));
                         sql.push(drop_constraint(&constraint.identity.name));
@@ -68,8 +69,8 @@ impl StructureDraft {
             }
             for index in &meta.indexes {
                 check()?;
-                if self.removed.contains(&EditId::Index(index.oid)) {
-                    drops.insert(sql.len(), DroppedObject::Index(index.oid));
+                if self.removed.contains(&EditId::Index(index.id.oid())) {
+                    drops.insert(sql.len(), DroppedObject::Index(index.id.oid()));
                     sql.push(format!(
                         "DROP INDEX {};",
                         qualified(&relation.schema, &index.name)

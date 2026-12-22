@@ -3,6 +3,7 @@
 mod dependencies;
 mod foreign_keys;
 
+use crate::oid::Oid;
 use futures_util::future::BoxFuture;
 use rsql_driver::driver::Session;
 use rsql_driver::write::WriteOutcome;
@@ -67,7 +68,7 @@ async fn schema_versions(
             .await?
             .ok_or_else(conflict)?;
         if name == &plan.snapshot().object().schema
-            && version.oid != plan.snapshot().metadata().namespace_oid
+            && version.oid != plan.snapshot().metadata().namespace_id.oid()
         {
             return Err(conflict());
         }
@@ -99,7 +100,7 @@ async fn apply_plan(tx: &Transaction<'_>, plan: &StructurePlan) -> Result<usize,
         && tx
             .query_one(
                 "SELECT pg_catalog.has_table_privilege($1::oid, $2::text)",
-                &[&target.oid, &exclusive_lock_privileges(version)],
+                &[&target.id.oid(), &exclusive_lock_privileges(version)],
             )
             .await
             .map_err(query_failed)?
@@ -132,7 +133,7 @@ async fn apply_plan(tx: &Transaction<'_>, plan: &StructurePlan) -> Result<usize,
     let pinned = tx.query_one(
         "SELECT EXISTS (SELECT FROM pg_catalog.pg_locks WHERE pid = pg_catalog.pg_backend_pid()
           AND locktype = 'relation' AND relation = $1 AND granted AND mode = 'AccessExclusiveLock')",
-        &[&target.oid],
+        &[&target.id.oid()],
     ).await.map_err(query_failed)?.get::<_, bool>(0);
     if !pinned
         || schema_versions(tx, plan).await? != before
@@ -144,7 +145,7 @@ async fn apply_plan(tx: &Transaction<'_>, plan: &StructurePlan) -> Result<usize,
     dependencies::check(tx, plan).await?;
     let references = foreign_keys::resolve(tx, plan).await?;
     execute_reviewed(tx, plan).await?;
-    foreign_keys::verify(tx, target.oid, &references).await?;
+    foreign_keys::verify(tx, target.id.oid(), &references).await?;
     plan.check_type_edits(tx.client()).await?;
     if schema_versions(tx, plan).await? != before {
         return Err(conflict());

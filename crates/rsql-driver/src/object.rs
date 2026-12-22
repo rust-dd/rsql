@@ -1,9 +1,33 @@
 //! Server identities of the catalog objects that properties and maintenance act on.
 
+use std::{fmt, sync::Arc};
+
 use crate::catalog::{
     relation::{RelationIdentity, RelationKind},
     routine::{RoutineIdentity, RoutineKind},
 };
+
+/// A server object's identity; only the driver that read it interprets the value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ObjectId {
+    Number(u64),
+    Name(Arc<str>),
+}
+
+impl From<u32> for ObjectId {
+    fn from(value: u32) -> Self {
+        Self::Number(value.into())
+    }
+}
+
+impl fmt::Display for ObjectId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(value) => value.fmt(f),
+            Self::Name(value) => value.fmt(f),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ObjectKind {
@@ -46,7 +70,7 @@ pub struct ObjectRef {
     pub schema: String,
     pub name: String,
     pub kind: ObjectKind,
-    pub oid: u32,
+    pub id: ObjectId,
     pub routine_identity: Option<RoutineIdentity>,
 }
 
@@ -63,7 +87,7 @@ impl ObjectRef {
                 RelationKind::View => ObjectKind::View,
                 RelationKind::MaterializedView => ObjectKind::MaterializedView,
             },
-            oid: relation.oid,
+            id: relation.id,
             routine_identity: None,
         }
     }
@@ -78,7 +102,7 @@ impl ObjectRef {
                 RoutineKind::Procedure => ObjectKind::Procedure,
                 RoutineKind::Window => ObjectKind::Window,
             },
-            oid: identity.oid,
+            id: identity.id.clone(),
             routine_identity: Some(identity),
         }
     }

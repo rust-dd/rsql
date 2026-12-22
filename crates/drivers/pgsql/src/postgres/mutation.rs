@@ -1,6 +1,7 @@
 use super::provenance::{Relation, load_relation};
 use super::roles_schema_objects::ImportTable;
 use crate::mutation::quote_ident;
+use crate::oid::Oid;
 use std::sync::Arc;
 use tokio_postgres::{Client, Transaction, types::ToSql};
 
@@ -58,7 +59,7 @@ pub async fn apply_proven_mutations<F: Future<Output = Result<bool, Error>> + Se
         )
     };
     let table = ImportTable::load(tx, &expected.schema, &expected.table).await?;
-    if table.oid != expected.oid {
+    if table.oid != expected.id.oid() {
         return Err(stale());
     }
     let single_update = matches!(mutations, [m] if m.kind == MutationKind::Update);
@@ -75,7 +76,7 @@ pub async fn apply_proven_mutations<F: Future<Output = Result<bool, Error>> + Se
             ))
             .await
             .map_err(query_failed)?;
-        if !matches!(lock.columns(), [c] if c.table_oid()==Some(expected.oid) && c.column_id()==Some(key.number))
+        if !matches!(lock.columns(), [c] if c.table_oid()==Some(expected.id.oid()) && c.column_id()==Some(key.number))
         {
             return Err(stale());
         }
@@ -97,8 +98,8 @@ pub async fn apply_proven_mutations<F: Future<Output = Result<bool, Error>> + Se
         .await
         .map_err(query_failed)?
         .get::<_, Option<u32>>(0)
-        != Some(expected.oid)
-        || live.oid != expected.oid
+        != Some(expected.id.oid())
+        || live.id != expected.id
         || !live.descendant_safe
         || !expected.descendant_safe
         || live.primary_key.is_empty()
@@ -236,7 +237,7 @@ async fn positioned_write<F: Future<Output = Result<bool, Error>> + Send>(
         quote_ident(&mutation.pk[0].0)
     );
     let stmt = tx.prepare_typed(&sql, &types).await.map_err(query_failed)?;
-    if !matches!(stmt.columns(),[c] if c.table_oid()==Some(relation.oid) && c.column_id()==relation.primary_key.first().copied())
+    if !matches!(stmt.columns(),[c] if c.table_oid()==Some(relation.id.oid()) && c.column_id()==relation.primary_key.first().copied())
         || !stmt
             .params()
             .iter()

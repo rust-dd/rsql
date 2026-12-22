@@ -12,12 +12,12 @@ pub(super) fn card(
 ) -> impl IntoElement + use<> {
     let camera = p.camera;
     let len = |n| camera.length(n);
-    let bounds = camera.bounds(b);
-    let hovered = p.hover == Some(b.table);
+    let bounds = camera.bounds(&b);
+    let hovered = p.hover.as_ref() == Some(&b.table);
     let dimmed = p.hover.is_some() && !hovered && !connected;
     let colors = cx.theme();
     let mut card = div()
-        .id(("erd-table", b.table.0 as usize))
+        .id(("erd-table", b.table.key()))
         .test_support()
         .role(Role::Group)
         .aria_label(table.identity.name.clone())

@@ -132,7 +132,7 @@ impl Workspace {
                             .then_some(("NULL", cx.theme().muted_foreground.opacity(0.5)));
                         row =
                             row.child(
-                                leaf.paint(format!("column-{}-{}", object.oid, column.number), cx)
+                                leaf.paint(format!("column-{}-{}", object.id, column.number), cx)
                                     .context_menu(move |menu, w, _| {
                                         let menu = theme::controls::context_menu(menu, w);
                                         let (owner, capture, name) =
@@ -234,9 +234,8 @@ impl Workspace {
                         )
                         .into(),
                     );
-                    row = row.child(
-                        leaf.paint(format!("index-{}-{}", index.relation_oid, index.oid), cx),
-                    );
+                    row = row
+                        .child(leaf.paint(format!("index-{}-{}", index.relation_id, index.id), cx));
                 }
             }
             Some(Load::Ready(Data::Routines(routines))) => {
@@ -279,7 +278,7 @@ impl Workspace {
         let key = node.clone();
         let count = c.ready_count(node);
         let key_id = if let Node::Relation(o) = node {
-            format!("object-{}-{}", p.id, o.oid)
+            format!("object-{}-{}", p.id, o.id)
         } else {
             format!("row-{node:?}")
         };

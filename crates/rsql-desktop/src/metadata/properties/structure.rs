@@ -1,5 +1,6 @@
 use super::PropertyText;
 use rsql_core::catalog::relation::{IndexEntry, IndexMetadata, VisibleColumn};
+use rsql_core::object::ObjectId;
 
 /// Stands in for a column without a default; PostgreSQL never renders an expression this way.
 pub const NO_DEFAULT: &str = "—";
@@ -14,8 +15,8 @@ pub struct ColumnRow {
 }
 
 pub struct IndexRow {
-    pub oid: u32,
-    pub relation_oid: u32,
+    pub id: ObjectId,
+    pub relation_id: ObjectId,
     pub name: String,
     pub primary: bool,
     pub unique: bool,
@@ -53,8 +54,8 @@ impl From<IndexMetadata> for IndexRow {
             .join(", ")
             .into();
         Self {
-            oid: i.oid,
-            relation_oid: i.relation_oid,
+            id: i.id,
+            relation_id: i.relation_id,
             name: i.name,
             primary: i.primary,
             unique: i.unique,

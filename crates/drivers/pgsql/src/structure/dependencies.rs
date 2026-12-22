@@ -1,4 +1,5 @@
 use super::{EditId, StructureDraft, ValidationError};
+use crate::oid::Oid;
 use pg_query::ParserOptions;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -74,8 +75,8 @@ impl StructureDraft {
         {
             for c in &self.snapshot.metadata().constraints {
                 check()?;
-                if let Some(oid) = c.backing_index_oid
-                    && self.drops_constraint_before_columns(c.identity.oid)
+                if let Some(oid) = c.backing_index_id.as_ref().map(Oid::oid)
+                    && self.drops_constraint_before_columns(c.identity.id.oid())
                 {
                     indexes.insert(oid);
                 }
@@ -97,16 +98,16 @@ impl StructureDraft {
         for c in &meta.constraints {
             check()?;
             let Some(fk) = &c.foreign_key else { continue };
-            if fk.target.oid == meta.relation.oid
-                && !self.drops_constraint_before_columns(c.identity.oid)
-                && self.drops_index_before_columns(fk.referenced_index_oid, backing)
+            if fk.target.id == meta.relation.id
+                && !self.drops_constraint_before_columns(c.identity.id.oid())
+                && self.drops_index_before_columns(fk.referenced_index_id.oid(), backing)
             {
                 let index = meta
                     .indexes
                     .iter()
-                    .find(|i| i.oid == fk.referenced_index_oid)
+                    .find(|i| i.id == fk.referenced_index_id)
                     .map_or_else(
-                        || fk.referenced_index_oid.to_string(),
+                        || fk.referenced_index_id.to_string(),
                         |i| format!("{:?}", i.name),
                     );
                 return Err(ValidationError(format!(
@@ -136,12 +137,12 @@ impl StructureDraft {
         let mut owners = BTreeSet::new();
         for c in &meta.constraints {
             check()?;
-            if self.drops_constraint_before_columns(c.identity.oid) {
+            if self.drops_constraint_before_columns(c.identity.id.oid()) {
                 continue;
             }
             if c.columns.iter().any(|a| EditId::Attribute(a.number) == id)
                 || c.foreign_key.as_ref().is_some_and(|fk| {
-                    fk.target.oid == meta.relation.oid
+                    fk.target.id == meta.relation.id
                         && fk
                             .columns
                             .iter()
@@ -153,7 +154,7 @@ impl StructureDraft {
         }
         for i in &meta.indexes {
             check()?;
-            if self.drops_index_before_columns(i.oid, backing) {
+            if self.drops_index_before_columns(i.id.oid(), backing) {
                 continue;
             }
             let mut uses_column = false;

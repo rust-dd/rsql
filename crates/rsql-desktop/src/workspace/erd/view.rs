@@ -78,34 +78,31 @@ impl Render for Panel {
                             cx.stop_propagation();
                         }
                     }));
-                if let Some(connections) = self.hover.and_then(|id| d.graph().connections(id)) {
+                if let Some(connections) =
+                    self.hover.as_ref().and_then(|id| d.graph().connections(id))
+                {
                     for e in d
                         .graph()
                         .edges()
                         .iter()
                         .filter(|e| connections.edges.contains(&e.id))
                     {
-                        if let Some(g) = d.geometry(e.id) {
+                        if let Some(g) = d.geometry(&e.id) {
                             surface = surface.children(self.edge_label(d, e, g, w, cx));
                         }
                     }
                 }
                 let clip = Bounds::new(Point::default(), self.viewport.size);
-                let connections = self.hover.and_then(|id| d.graph().connections(id));
+                let connections = self.hover.as_ref().and_then(|id| d.graph().connections(id));
                 for b in d.boxes().filter(|b| {
                     self.camera
-                        .bounds(*b)
+                        .bounds(b)
                         .dilate(self.camera.length(6.))
                         .intersects(&clip)
                 }) {
-                    if let Some(t) = d.graph().table(b.table) {
-                        surface = surface.child(cards::card(
-                            self,
-                            b,
-                            t,
-                            connections.is_some_and(|c| c.neighbors.contains(&b.table)),
-                            cx,
-                        ));
+                    if let Some(t) = d.graph().table(&b.table) {
+                        let connected = connections.is_some_and(|c| c.neighbors.contains(&b.table));
+                        surface = surface.child(cards::card(self, b, t, connected, cx));
                     }
                 }
                 root.child(surface)

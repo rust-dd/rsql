@@ -17,7 +17,7 @@ impl Point {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TableBox {
     pub table: TableId,
     pub origin: Point,
@@ -49,7 +49,7 @@ pub(super) fn checked(
     let mut ordered = BTreeMap::new();
     for (index, table) in graph.tables.iter().enumerate() {
         check()?;
-        let id = TableId(table.identity.oid);
+        let id = TableId(table.identity.id.clone());
         let mut key = Vec::new();
         let Ok(()) = collator.write_sort_key_to(&table.identity.name, &mut key);
         let mut length = table.identity.name.encode_utf16().count();
