@@ -2,7 +2,7 @@ pub mod dialect;
 mod formatter;
 pub use formatter::format;
 pub(crate) use rsql_core::sql::lexer::{lex_with, scan};
-pub use rsql_core::sql::{Statement, Token, TokenKind, is_blank, lex, statements};
+pub use rsql_core::sql::{Statement, Syntax, Token, TokenKind, is_blank, lex, statements};
 use rsql_core::sql::{blank_with, lexer, segments, statements_with};
 use std::ops::Range;
 
@@ -14,12 +14,13 @@ pub enum TargetMode {
 }
 
 /// Returns the global byte range including whitespace and comments around the caret's statement.
-pub fn completion_range(sql: &str, caret: usize) -> Option<Range<usize>> {
-    completion_range_with(sql, caret, || Ok::<_, std::convert::Infallible>(())).unwrap()
+pub fn completion_range(sql: &str, syntax: Syntax, caret: usize) -> Option<Range<usize>> {
+    completion_range_with(sql, syntax, caret, || Ok::<_, std::convert::Infallible>(())).unwrap()
 }
 
 pub(crate) fn completion_range_with<E>(
     sql: &str,
+    syntax: Syntax,
     caret: usize,
     check: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Range<usize>>, E> {
@@ -28,7 +29,7 @@ pub(crate) fn completion_range_with<E>(
     }
     let mut from = 0;
     let mut result = None;
-    segments(sql, check, |_, term| {
+    segments(sql, syntax, check, |_, term| {
         let end = term.unwrap_or(sql.len());
         if (from..=end).contains(&caret) {
             result = Some(from..end)
@@ -40,15 +41,17 @@ pub(crate) fn completion_range_with<E>(
 
 pub fn target(
     sql: &str,
+    syntax: Syntax,
     selection: Option<(usize, usize)>,
     mode: TargetMode,
 ) -> Result<Range<usize>, String> {
-    target_with(sql, selection, mode, &mut || Ok(()))
+    target_with(sql, syntax, selection, mode, &mut || Ok(()))
 }
 
 /// Resolves a submitted editor target, checking ownership during the lexical scan.
 pub fn execution_target(
     sql: &str,
+    syntax: Syntax,
     selection: (usize, usize),
     mode: TargetMode,
     mut check: impl FnMut() -> Result<(), String>,
@@ -56,11 +59,12 @@ pub fn execution_target(
     if mode == TargetMode::Script && blank_with(sql, &mut check)? {
         return Err("There is no SQL statement to run.".into());
     }
-    target_with(sql, Some(selection), mode, &mut check)
+    target_with(sql, syntax, Some(selection), mode, &mut check)
 }
 
 fn target_with(
     sql: &str,
+    syntax: Syntax,
     selection: Option<(usize, usize)>,
     mode: TargetMode,
     check: &mut impl FnMut() -> Result<(), String>,
@@ -74,7 +78,7 @@ fn target_with(
             .get(start..a.max(b))
             .ok_or("Select a valid UTF-8 text range.")?;
         if a != b {
-            let list = statements_with(selected, check)?;
+            let list = statements_with(selected, syntax, check)?;
             let first = list
                 .first()
                 .ok_or("The selection contains no SQL statement.")?;
@@ -92,7 +96,7 @@ fn target_with(
             return Ok(start + first.range.start..start + first.range.end);
         }
     }
-    let list = statements_with(sql, check)?;
+    let list = statements_with(sql, syntax, check)?;
     match list.as_slice() {
         [] => Err("There is no SQL statement to run.".into()),
         [only] => Ok(only.range.clone()),
@@ -115,16 +119,17 @@ fn target_with(
     }
 }
 
-pub fn changes_schema(sql: &str) -> bool {
-    changes_schema_with(sql, || Ok::<_, std::convert::Infallible>(())).unwrap()
+pub fn changes_schema(sql: &str, syntax: Syntax) -> bool {
+    changes_schema_with(sql, syntax, || Ok::<_, std::convert::Infallible>(())).unwrap()
 }
 
 pub(crate) fn changes_schema_with<E>(
     sql: &str,
+    syntax: Syntax,
     check: impl FnMut() -> Result<(), E>,
 ) -> Result<bool, E> {
     let mut changes = false;
-    segments(sql, check, |segment, _| {
+    segments(sql, syntax, check, |segment, _| {
         if let Some(first) = &segment.first {
             changes |= [
                 "CREATE", "ALTER", "DROP", "TRUNCATE", "COMMENT", "GRANT", "REVOKE", "REFRESH",

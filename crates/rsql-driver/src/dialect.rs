@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::object::ObjectRef;
+use crate::{object::ObjectRef, sql::Syntax};
 
 /// The language family the editor picks its parser and formatter by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -12,6 +12,39 @@ pub enum SqlFamily {
     Sqlite,
     MsSql,
     Generic,
+}
+
+impl SqlFamily {
+    pub const fn syntax(self) -> Syntax {
+        let standard = Syntax::STANDARD;
+        match self {
+            Self::Postgres => Syntax {
+                escape_strings: true,
+                dollar_quotes: true,
+                nested_comments: true,
+                atomic_bodies: true,
+                ..standard
+            },
+            Self::MySql => Syntax {
+                double_quoted_identifiers: false,
+                backtick_identifiers: true,
+                backslash_escapes: true,
+                hash_comments: true,
+                ..standard
+            },
+            Self::Sqlite => Syntax {
+                backtick_identifiers: true,
+                bracket_identifiers: true,
+                ..standard
+            },
+            Self::MsSql => Syntax {
+                bracket_identifiers: true,
+                nested_comments: true,
+                ..standard
+            },
+            Self::Generic => standard,
+        }
+    }
 }
 
 /// A statement the catalog opens in a new query tab for one object.

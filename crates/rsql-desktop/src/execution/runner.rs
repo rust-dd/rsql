@@ -239,7 +239,7 @@ async fn execute(
             && spec.profile.capabilities().result_editing;
         let family = spec.profile.dialect().family();
         let prepared = tokio::task::spawn_blocking(move || {
-            let scan = changes_schema_with(&sql, || {
+            let scan = changes_schema_with(&sql, family.syntax(), || {
                 if cancel.stopped() || !guard.is_current() {
                     Err(())
                 } else {

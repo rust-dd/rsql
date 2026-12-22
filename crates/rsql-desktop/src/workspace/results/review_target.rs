@@ -174,7 +174,13 @@ pub(super) fn selected_relation(
         check()?;
         sql.push_str(chunk);
     }
-    let range = execution_target(&sql, (range.start, range.end), TargetMode::Run, &check)?;
+    let range = execution_target(
+        &sql,
+        family.syntax(),
+        (range.start, range.end),
+        TargetMode::Run,
+        &check,
+    )?;
     let relation = candidate_relation(
         &sql[range],
         target.generated.as_deref(),

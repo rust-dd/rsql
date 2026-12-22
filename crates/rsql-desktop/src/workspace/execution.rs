@@ -149,6 +149,7 @@ impl Workspace {
         let stopped = self.session.preflight_stop.subscribe();
         let scan_text = text.clone();
         let selected = selection.clone();
+        let syntax = profile.dialect().family().syntax();
         let scan = self.session.runtime.spawn_blocking(move || {
             let check = || {
                 if *stopped.borrow() || cancelled.has_changed().is_err() {
@@ -163,7 +164,7 @@ impl Workspace {
                 check()?;
                 sql.push_str(chunk);
             }
-            execution_target(&sql, (selected.start, selected.end), scope, check)
+            execution_target(&sql, syntax, (selected.start, selected.end), scope, check)
                 .map(|range| sql[range].to_owned())
         });
         cx.spawn(async move |view, cx| {

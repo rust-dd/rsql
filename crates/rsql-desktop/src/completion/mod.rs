@@ -12,6 +12,9 @@ use rsql_core::{
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 pub use build::{build, suggestions};
+
+/// The completion grammar is PostgreSQL's, so it splits and tokenizes by PostgreSQL rules.
+pub(crate) const SYNTAX: crate::sql::Syntax = rsql_core::dialect::SqlFamily::Postgres.syntax();
 pub use context::{MAX_COMPLETION_UTF16, analyze, fallback_context};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

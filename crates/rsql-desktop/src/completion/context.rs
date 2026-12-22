@@ -50,7 +50,7 @@ pub fn analyze(
     };
     analysis.diagnostics = diagnostics;
     if sql.encode_utf16().take(MAX_COMPLETION_UTF16 + 1).count() <= MAX_COMPLETION_UTF16 {
-        let statement = completion_range_with(sql, caret, || budget.check())?
+        let statement = completion_range_with(sql, super::SYNTAX, caret, || budget.check())?
             .ok_or("Invalid SQL statement offset.")?;
         analysis.completion = at_caret(
             &sql[statement.clone()],
@@ -106,7 +106,10 @@ pub fn fallback_context(
     {
         return None;
     }
-    let tokens = lex_with(sql, || (!cancelled()).then_some(()).ok_or(())).ok()?;
+    let tokens = lex_with(sql, super::SYNTAX, || {
+        (!cancelled()).then_some(()).ok_or(())
+    })
+    .ok()?;
     let (range, _) = lexical_prefix(sql, caret, &tokens)?;
     Some(fallback(range))
 }
@@ -118,7 +121,7 @@ fn at_caret(
     language: &Language,
     budget: &Budget,
 ) -> Result<CompletionContext, String> {
-    let tokens = lex_with(sql, || budget.check())?;
+    let tokens = lex_with(sql, super::SYNTAX, || budget.check())?;
     let Some((range, prefix)) = lexical_prefix(sql, at, &tokens) else {
         return Ok(CompletionContext {
             range: at..at,

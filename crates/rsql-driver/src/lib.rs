@@ -18,6 +18,7 @@ pub mod object;
 pub mod properties;
 pub mod query;
 pub mod schema_diff;
+pub mod sql;
 pub mod ticket;
 pub mod wire;
 pub mod write;

@@ -43,6 +43,7 @@ impl Projection {
         let mut identifiers = Vec::new();
         scan(
             sql,
+            super::SYNTAX,
             || budget.check(),
             |token| {
                 let range = token.range;

@@ -1,5 +1,5 @@
 pub mod lexer;
-pub use lexer::{Token, TokenKind, lex, scan};
+pub use lexer::{Syntax, Token, TokenKind, lex, scan};
 use std::ops::Range;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -53,10 +53,10 @@ impl Segment {
         self.first.as_ref().map(|r| r.start..self.end)
     }
 
-    fn push(&mut self, t: &Token, text: &str) {
+    fn push(&mut self, t: &Token, text: &str, atomic_bodies: bool) {
         self.first.get_or_insert_with(|| t.range.clone());
         self.end = t.range.end;
-        if self.parentheses == 0 {
+        if atomic_bodies && self.parentheses == 0 {
             if self.body_statement_start {
                 self.prefix = RoutinePrefix::Start;
             }
@@ -87,11 +87,12 @@ impl Segment {
 
 pub fn segments<E>(
     sql: &str,
+    syntax: Syntax,
     check: impl FnMut() -> Result<(), E>,
     mut finish: impl FnMut(&Segment, Option<usize>),
 ) -> Result<(), E> {
     let mut segment = Segment::default();
-    scan(sql, check, |token| {
+    scan(sql, syntax, check, |token| {
         if token.kind == TokenKind::Comment {
             return Ok(());
         }
@@ -100,7 +101,7 @@ pub fn segments<E>(
             finish(&segment, Some(token.range.start));
             segment = Segment::default();
         } else {
-            segment.push(&token, text)
+            segment.push(&token, text, syntax.atomic_bodies)
         }
         Ok(())
     })?;
@@ -108,8 +109,8 @@ pub fn segments<E>(
     Ok(())
 }
 
-pub fn statements(sql: &str) -> Vec<Statement> {
-    statements_with(sql, &mut || Ok(())).expect("uncancelled scan")
+pub fn statements(sql: &str, syntax: Syntax) -> Vec<Statement> {
+    statements_with(sql, syntax, &mut || Ok(())).expect("uncancelled scan")
 }
 
 /// Whether the editor considers the entire draft whitespace.
@@ -131,13 +132,14 @@ pub fn blank_with<E>(sql: &str, check: &mut impl FnMut() -> Result<(), E>) -> Re
 
 pub fn statements_with(
     sql: &str,
+    syntax: Syntax,
     check: &mut impl FnMut() -> Result<(), String>,
 ) -> Result<Vec<Statement>, String> {
     if blank_with(sql, check)? {
         return Ok(Vec::new());
     }
     let mut result = Vec::new();
-    segments(sql, check, |segment, terminator| {
+    segments(sql, syntax, check, |segment, terminator| {
         if let Some(range) = segment.range() {
             result.push(Statement { range, terminator })
         }
