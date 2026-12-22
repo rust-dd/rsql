@@ -10,6 +10,7 @@ use gpui_kit::{
     },
     prelude::FluentBuilder,
 };
+use rsql_core::connection::TlsMode;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,7 +45,7 @@ impl Field {
 
     pub(super) fn slot(self) -> usize {
         match self {
-            Self::Name => 13,
+            Self::Name => 14,
             Self::Host => 4,
             Self::Port => 5,
             Self::Database => 3,
@@ -74,8 +75,28 @@ impl Field {
         }
     }
 
-    pub(super) fn placeholder(self) -> &'static str {
-        self.metadata().2
+    pub(super) fn placeholder(self, profile: &ConnectionProfile) -> String {
+        let form = profile.form();
+        match self {
+            Self::Port => rsql_core::drivers::find(&profile.driver).map_or_else(
+                |_| self.metadata().2.into(),
+                |d| d.default_port().to_string(),
+            ),
+            Self::Database => form
+                .map_or(self.metadata().2, |f| f.database_placeholder)
+                .into(),
+            Self::Username => form
+                .map_or(self.metadata().2, |f| f.username_placeholder)
+                .into(),
+            _ => self.metadata().2.into(),
+        }
+    }
+
+    fn label(self, profile: &ConnectionProfile) -> &'static str {
+        match (self, profile.form()) {
+            (Self::Database, Some(form)) => form.database_label,
+            _ => self.metadata().1,
+        }
     }
 
     pub(super) fn masked(self) -> bool {
@@ -90,67 +111,25 @@ impl Field {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SslMode {
-    Disable,
-    Prefer,
-    Require,
-    VerifyCa,
-    VerifyFull,
-}
+/// One of the profile driver's TLS modes in the SSL mode select.
+#[derive(Clone, Copy)]
+pub(super) struct TlsChoice(pub(super) &'static TlsMode);
 
-pub(super) type SslState = SelectState<SearchableVec<SslMode>>;
-
-impl SslMode {
-    pub(super) const ALL: [Self; 5] = [
-        Self::Disable,
-        Self::Prefer,
-        Self::Require,
-        Self::VerifyCa,
-        Self::VerifyFull,
-    ];
-
-    pub(super) fn stored(value: &str) -> Self {
-        let mode = rsql_desktop::connection::stored_mode(value);
-        Self::ALL
-            .into_iter()
-            .find(|item| SslMode::value(*item) == mode)
-            .unwrap_or(Self::VerifyFull)
-    }
-
-    pub(super) fn value(self) -> &'static str {
-        match self {
-            Self::Disable => "disable",
-            Self::Prefer => "prefer",
-            Self::Require => "require",
-            Self::VerifyCa => "verify-ca",
-            Self::VerifyFull => "verify-full",
-        }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Self::Disable => "Unencrypted connection",
-            Self::Prefer => "Prefer encryption without verifying the server",
-            Self::Require => "Require encryption without verifying the server",
-            Self::VerifyCa => "Verify certificate authority",
-            Self::VerifyFull => "Verify certificate authority and host name",
-        }
+impl PartialEq for TlsChoice {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.value == other.0.value
     }
 }
 
-impl SelectItem for SslMode {
+impl Eq for TlsChoice {}
+
+pub(super) type SslState = SelectState<SearchableVec<TlsChoice>>;
+
+impl SelectItem for TlsChoice {
     type Value = Self;
 
     fn title(&self) -> SharedString {
-        match self {
-            Self::Disable => "Disable — no TLS",
-            Self::Prefer => "Prefer — TLS if available, unverified",
-            Self::Require => "Require — TLS, unverified",
-            Self::VerifyCa => "Verify CA — trusted certificate",
-            Self::VerifyFull => "Verify full — trusted certificate and host name",
-        }
-        .into()
+        self.0.title.into()
     }
 
     fn value(&self) -> &Self::Value {
@@ -246,19 +225,19 @@ fn frame(cx: &App) -> Div {
         .line_height(px(20.))
 }
 
-struct TextField<'a> {
-    id: &'static str,
-    label: &'static str,
-    state: &'a Entity<InputState>,
-    row: &'a FocusRow,
-    ssh: bool,
-    masked: bool,
-    error: bool,
-    disabled: bool,
+pub(super) struct TextField<'a> {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) state: &'a Entity<InputState>,
+    pub(super) row: &'a FocusRow,
+    pub(super) ssh: bool,
+    pub(super) masked: bool,
+    pub(super) error: bool,
+    pub(super) disabled: bool,
 }
 
 impl TextField<'_> {
-    fn render(self, window: &Window, cx: &App) -> Div {
+    pub(super) fn render(self, window: &Window, cx: &App) -> Div {
         let focus = self.state.focus_handle(cx);
         let focused = focus.is_focused(window) && !self.disabled;
         let height = if self.ssh { px(32.) } else { px(36.) };
@@ -306,10 +285,9 @@ impl TextField<'_> {
 
 impl Form {
     pub(super) fn field(&self, field: Field, window: &Window, cx: &App) -> Div {
-        let (id, label, _) = field.metadata();
         TextField {
-            id,
-            label,
+            id: field.metadata().0,
+            label: field.label(&self.profile),
             row: &self.field_rows[field as usize],
             state: &self.fields[field as usize],
             ssh: field.ssh(),
@@ -366,7 +344,11 @@ impl Form {
     }
 
     pub(super) fn ssl_field(&self, cx: &App) -> Div {
-        let description = SslMode::stored(&self.profile.ssl).description();
+        let description = self
+            .profile
+            .form()
+            .and_then(|form| form.stored_tls(&self.profile.ssl))
+            .map_or("", |mode| mode.description);
         self.ssl_row.capture(
             div().flex_none().child(
                 labeled("SSL mode", false, cx)
@@ -457,9 +439,13 @@ pub(super) fn outline(color: Hsla, spread_radius: Pixels) -> BoxShadow {
     }
 }
 
+pub(super) fn driver_label(cx: &App) -> Div {
+    labeled("Database Type", false, cx)
+}
+
 pub(super) fn driver(id: &str, cx: &App) -> Div {
     let name = rsql_core::drivers::find(id).map_or(id, |driver| driver.name());
-    labeled("Database Type", false, cx).child(
+    driver_label(cx).child(
         frame(cx)
             .h(px(38.))
             .px(px(12.))

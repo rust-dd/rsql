@@ -4,6 +4,7 @@ pub mod admin;
 pub mod cache;
 pub mod capabilities;
 pub mod catalog;
+pub mod connection;
 pub mod dialect;
 pub mod driver;
 pub mod edit;

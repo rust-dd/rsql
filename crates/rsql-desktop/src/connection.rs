@@ -3,27 +3,16 @@ use icu_collator::{
     options::{CollatorOptions, Strength},
 };
 use icu_locale_core::Locale;
-use percent_encoding::percent_decode_str;
 use rsql_core::{
     capabilities::{Capabilities, Hierarchy},
+    connection::ConnectionForm,
     dialect::{Dialect, GENERIC},
 };
 use std::collections::BTreeMap;
-use url::Url;
 use uuid::Uuid;
 
 /// The driver of a profile that names none, and of new profiles.
 const DEFAULT_DRIVER: &str = "PGSQL";
-
-const MODES: [&str; 5] = ["disable", "prefer", "require", "verify-ca", "verify-full"];
-
-pub fn stored_mode(value: &str) -> &str {
-    match value {
-        "" | "false" => "disable",
-        mode if MODES.contains(&mode) => mode,
-        _ => "verify-full",
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConnectionProfile {
@@ -41,6 +30,8 @@ pub struct ConnectionProfile {
     pub ssh_user: String,
     pub ssh_password: String,
     pub ssh_key_path: String,
+    /// The driver's own settings as a JSON object; empty when it has none.
+    pub options: String,
     pub name: String,
     pub server_alias: String,
 }
@@ -49,8 +40,7 @@ impl Default for ConnectionProfile {
     fn default() -> Self {
         let mut form = Self::from_row(Uuid::new_v4().to_string(), &[]);
         form.host = "localhost".into();
-        form.port = "5432".into();
-        form.ssl = "prefer".into();
+        form.apply_driver_defaults();
         form
     }
 }
@@ -73,12 +63,31 @@ impl ConnectionProfile {
             ssh_user: at(10, ""),
             ssh_password: at(11, ""),
             ssh_key_path: at(12, ""),
-            name: at(13, ""),
-            server_alias: at(14, ""),
+            options: at(13, ""),
+            name: at(14, ""),
+            server_alias: at(15, ""),
         }
     }
 
-    fn route_fields(&self) -> [&String; 13] {
+    /// Resets the port and TLS mode to what the profile's driver starts new profiles with.
+    pub fn apply_driver_defaults(&mut self) {
+        if let Ok(driver) = rsql_core::drivers::find(&self.driver) {
+            self.port = driver.default_port().to_string();
+            self.ssl = driver.form().default_tls.into();
+        }
+    }
+
+    pub fn form(&self) -> Option<&'static ConnectionForm> {
+        rsql_core::drivers::find(&self.driver)
+            .ok()
+            .map(|driver| driver.form())
+    }
+
+    pub fn options(&self) -> BTreeMap<String, String> {
+        serde_json::from_str(&self.options).unwrap_or_default()
+    }
+
+    fn route_fields(&self) -> [&String; 14] {
         [
             &self.driver,
             &self.username,
@@ -93,6 +102,7 @@ impl ConnectionProfile {
             &self.ssh_user,
             &self.ssh_password,
             &self.ssh_key_path,
+            &self.options,
         ]
     }
 
@@ -190,7 +200,7 @@ impl Connections {
         let mut result = Self::default();
         for (id, row) in &rows {
             if let Some(old) = row
-                .get(15)
+                .get(16)
                 .filter(|old| !old.is_empty() && !rows.contains_key(*old))
             {
                 result.legacy_ids.insert(old.clone(), id.clone());
@@ -223,92 +233,4 @@ fn sort_profiles_in(profiles: &mut [ConnectionProfile], locale: Option<&str>) {
         let Ok(()) = collator.write_sort_key_to(profile.display_name(), &mut key);
         (key, profile.id.clone())
     });
-}
-
-pub struct ConnectionUrl {
-    pub host: String,
-    pub port: String,
-    pub username: String,
-    pub password: String,
-    pub database: String,
-    pub ssl: String,
-}
-
-fn decode(raw: &str, label: &str) -> Result<String, String> {
-    let error = || format!("The {label} contains invalid percent-encoding.");
-    for (index, _) in raw.match_indices('%') {
-        if !raw
-            .as_bytes()
-            .get(index + 1..index + 3)
-            .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
-        {
-            return Err(error());
-        }
-    }
-    percent_decode_str(raw)
-        .decode_utf8()
-        .map(|s| s.into_owned())
-        .map_err(|_| error())
-}
-
-impl ConnectionUrl {
-    pub fn parse(input: &str) -> Result<Self, String> {
-        let raw = input.trim();
-        if !raw.split_once("://").is_some_and(|(s, _)| {
-            s.eq_ignore_ascii_case("postgres") || s.eq_ignore_ascii_case("postgresql")
-        }) {
-            return Err("A connection URL starts with postgresql:// or postgres://.".into());
-        }
-        let url = Url::parse(raw)
-            .map_err(|_| "The connection URL is malformed. Check the host and port.")?;
-        let host = decode(
-            url.host_str()
-                .unwrap_or("localhost")
-                .trim_start_matches('[')
-                .trim_end_matches(']'),
-            "host",
-        )?;
-        if host.contains(',') {
-            return Err("Multiple hosts are not supported.".into());
-        }
-        let port = url.port().unwrap_or(5432);
-        if port == 0 {
-            return Err("Port 0 is out of range.".into());
-        }
-        let mut ssl = None;
-        for (key, value) in url.query_pairs() {
-            match key.as_ref() {
-                "ssl" => {
-                    return Err(
-                        "Use sslmode=require or sslmode=verify-full instead of \"ssl\".".into(),
-                    );
-                }
-                "sslmode" => {
-                    if ssl.is_some() {
-                        return Err("Specify sslmode only once in the connection URL.".into());
-                    }
-                    ssl = Some(value);
-                }
-                _ => return Err(format!("Unsupported connection option \"{key}\".")),
-            }
-        }
-        let ssl = ssl.as_deref().unwrap_or("prefer");
-        if ssl == "allow" {
-            return Err("sslmode=allow is not supported.".into());
-        }
-        if !MODES.contains(&ssl) {
-            return Err(format!("Unknown sslmode \"{ssl}\"."));
-        }
-        Ok(Self {
-            host,
-            port: port.to_string(),
-            database: decode(
-                url.path().strip_prefix('/').unwrap_or(url.path()),
-                "database name",
-            )?,
-            username: decode(url.username(), "user name")?,
-            password: decode(url.password().unwrap_or(""), "password")?,
-            ssl: ssl.into(),
-        })
-    }
 }

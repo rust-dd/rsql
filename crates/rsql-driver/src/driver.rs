@@ -1,4 +1,4 @@
-use std::{any::Any, sync::Arc, time::Duration};
+use std::{any::Any, collections::BTreeMap, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use tokio::sync::{mpsc, watch};
@@ -8,6 +8,7 @@ use crate::{
     admin::Admin,
     capabilities::{Capabilities, Hierarchy},
     catalog::Catalog,
+    connection::{ConnectionForm, ConnectionUrl},
     dialect::Dialect,
     edit::Edit,
     erd::Erd,
@@ -69,6 +70,8 @@ pub struct Target {
     pub host: String,
     pub port: u16,
     pub tls: String,
+    /// Values of the driver's `ConnectionForm::options`, by key.
+    pub options: BTreeMap<String, String>,
     /// The loopback port of an SSH tunnel that replaces `host:port` for the socket.
     pub tunnel_port: Option<u16>,
 }
@@ -85,6 +88,11 @@ pub trait Driver: Send + Sync {
     /// The SQL the desktop writes for this driver's connections.
     fn dialect(&self) -> &'static dyn Dialect;
     fn default_port(&self) -> u16;
+    fn form(&self) -> &'static ConnectionForm;
+    /// Reads a connection URL when the form offers one.
+    fn parse_url(&self, _url: &str) -> Result<ConnectionUrl, String> {
+        Err(format!("{} does not read connection URLs.", self.name()))
+    }
     /// Rejects settings this driver cannot use before any tunnel opens.
     fn validate(&self, target: &Target) -> Result<(), Error>;
     /// Reports the server version over a throwaway connection.

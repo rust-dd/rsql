@@ -1,22 +1,22 @@
 #[path = "form_content.rs"]
 mod content;
+#[path = "form_driver.rs"]
+mod driver;
 #[path = "form_feedback.rs"]
 mod feedback;
 #[path = "form_fields.rs"]
 mod fields;
 use super::*;
+use driver::{DriverState, OptionInput};
 use feedback::{Feedback, Outcome};
-use fields::{Field, FocusRow, SslMode, SslState};
+use fields::{Field, FocusRow, SslState};
 use gpui_kit::component::{
     IndexPath, WindowExt,
     button::Button,
     input::{InputEvent, InputState},
     select::{SearchableVec, SelectEvent, SelectState},
 };
-use rsql_desktop::{
-    connection::{ConnectionProfile, ConnectionUrl},
-    profile_service::Challenge,
-};
+use rsql_desktop::{connection::ConnectionProfile, profile_service::Challenge};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -58,6 +58,8 @@ pub(super) struct Form {
     fields: Vec<Entity<InputState>>,
     url: Entity<InputState>,
     ssl: Entity<SslState>,
+    driver: Option<Entity<DriverState>>,
+    options: Vec<OptionInput>,
     ssh_focus: FocusHandle,
     field_rows: Vec<FocusRow>,
     url_row: FocusRow,
@@ -141,7 +143,7 @@ impl Workspace {
             .map(|field| {
                 let input = cx.new(|cx| {
                     InputState::new(w, cx)
-                        .placeholder(field.placeholder())
+                        .placeholder(field.placeholder(&profile))
                         .masked(field.masked())
                         .default_value(values[field.slot()].clone())
                 });
@@ -168,9 +170,10 @@ impl Workspace {
             })
             .unzip();
         // The URL can contain a password, so the retained input is always masked.
+        let example = profile.form().and_then(|form| form.url_example);
         let url = cx.new(|cx| {
             InputState::new(w, cx)
-                .placeholder("postgresql://user:password@host:5432/database")
+                .placeholder(example.unwrap_or_default())
                 .masked(true)
         });
         let url_row = FocusRow::new(url.focus_handle(cx), &scroll);
@@ -185,25 +188,10 @@ impl Workspace {
             }),
         );
 
-        let ssl_mode = SslMode::stored(&profile.ssl);
-        let ssl = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(SslMode::ALL.to_vec()),
-                Some(IndexPath::new(ssl_mode as usize)),
-                w,
-                cx,
-            )
-        });
+        let ssl = self.tls_select(&profile, &mut subscriptions, w, cx);
         let ssl_row = FocusRow::new(ssl.focus_handle(cx), &scroll);
-        subscriptions.push(cx.subscribe(&ssl, |view, _, event, cx| {
-            if let SelectEvent::Confirm(Some(mode)) = event
-                && let Some(form) = view.navigation.form.as_mut().filter(|f| !f.saving)
-                && SslMode::stored(&form.profile.ssl) != *mode
-            {
-                form.profile.ssl = mode.value().into();
-                view.invalidate_form(cx);
-            }
-        }));
+        let driver = self.driver_select(mode, &profile, &mut subscriptions, w, cx);
+        let options = self.option_inputs(&profile, &scroll, &mut subscriptions, w, cx);
 
         let ssh_focus = cx.focus_handle();
         let ssh_row = FocusRow::new(ssh_focus.clone(), &scroll);
@@ -214,6 +202,8 @@ impl Workspace {
             fields,
             url,
             ssl,
+            driver,
+            options,
             ssh_focus,
             field_rows,
             url_row,
@@ -290,6 +280,7 @@ impl Workspace {
         for (field, input) in Field::ALL.into_iter().zip(&f.fields) {
             details[field.slot()] = input.read(cx).value().to_string();
         }
+        details[13] = f.options_json(cx);
         Some(ConnectionProfile::from_row(f.profile.id.clone(), &details))
     }
 
@@ -309,7 +300,10 @@ impl Workspace {
         if value.trim().is_empty() {
             return;
         }
-        let url = match ConnectionUrl::parse(&value) {
+        let parsed = rsql_core::drivers::find(&f.profile.driver)
+            .map_err(|e| e.to_string())
+            .and_then(|driver| driver.parse_url(&value));
+        let url = match parsed {
             Ok(url) => url,
             Err(error) => {
                 f.url_error = Some(fields::safe_url_error(&value, error).into());
@@ -334,10 +328,8 @@ impl Workspace {
                 input.update(cx, |input, cx| input.set_value(value, w, cx));
             }
         }
-        f.ssl.update(cx, |state, cx| {
-            state.set_selected_value(&SslMode::stored(&url.ssl), w, cx);
-        });
-        f.profile.ssl = url.ssl;
+        driver::select_tls(&f.ssl, &f.profile, &url.tls, w, cx);
+        f.profile.ssl = url.tls;
     }
 
     fn submit_primary(&mut self, cx: &mut Context<Self>) {

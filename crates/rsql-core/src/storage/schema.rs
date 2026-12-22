@@ -53,6 +53,7 @@ pub(crate) async fn create_local_schema(conn: &Connection) -> libsql::Result<()>
         "ssh_user",
         "ssh_password",
         "ssh_key_path",
+        "options",
         "name",
         "legacy_id",
         "server_alias",

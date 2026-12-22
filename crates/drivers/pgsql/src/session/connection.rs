@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use rsql_driver::capabilities::{Capabilities, Hierarchy};
+use rsql_driver::connection::{ConnectionForm, ConnectionUrl};
 use rsql_driver::dialect::Dialect;
 use rsql_driver::driver::{Connection, Driver, Lane, PoolUsage, Session, Target};
 use rsql_driver::notify::Notification;
@@ -103,6 +104,14 @@ impl Driver for PgDriver {
 
     fn default_port(&self) -> u16 {
         5432
+    }
+
+    fn form(&self) -> &'static ConnectionForm {
+        &crate::form::FORM
+    }
+
+    fn parse_url(&self, url: &str) -> Result<ConnectionUrl, String> {
+        crate::form::parse_url(url)
     }
 
     fn validate(&self, target: &Target) -> Result<(), Error> {
