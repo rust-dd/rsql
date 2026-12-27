@@ -10,6 +10,7 @@ mod query_session;
 mod status;
 mod write_session;
 
+pub use connect::ConnectionTestOutcome;
 pub use query_session::{run_guarded_query, run_user_query};
 pub use rsql_driver::{ProjectTicket, executions::QueryExecutions, write::WriteOutcome};
 pub use status::ProjectConnectionStatus;

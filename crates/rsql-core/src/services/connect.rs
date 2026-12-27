@@ -1,9 +1,10 @@
 use rsql_driver::driver::{Driver, Target};
 
 use super::ProjectConnectionStatus;
-use super::connection_route::{SshTarget, open_route, test_connection};
+use super::connection_route::{SshTarget, finish_outcome, open_route, test_connection};
 use crate::ApplicationServices;
 use crate::Error;
+use crate::ssh::diagnostics::SshDiagnostics;
 
 fn database_error(error: libsql::Error) -> Error {
     Error::DatabaseError(error.to_string())
@@ -45,6 +46,11 @@ fn target(driver: &dyn Driver, key: &[String; 7]) -> Target {
     }
 }
 
+pub struct ConnectionTestOutcome {
+    pub result: Result<String, Error>,
+    pub ssh_log: Option<String>,
+}
+
 impl ApplicationServices {
     /// `key` is username, password, database, host, port, TLS mode and the options JSON for `driver`.
     pub async fn test_connection(
@@ -52,22 +58,37 @@ impl ApplicationServices {
         driver: &str,
         key: [&str; 7],
         ssh: Option<Vec<String>>,
-    ) -> Result<String, Error> {
+        debug_ssh: bool,
+    ) -> ConnectionTestOutcome {
+        let diagnostics = if debug_ssh {
+            SshDiagnostics::enabled()
+        } else {
+            SshDiagnostics::disabled()
+        };
         let mut stopped = self.stop_signal();
         if *stopped.borrow() {
-            return Err(super::closed());
+            return finish_outcome(Err(super::closed()), &diagnostics);
         }
-        let driver = crate::drivers::find(driver)?;
+        let driver = match crate::drivers::find(driver) {
+            Ok(driver) => driver,
+            Err(error) => return finish_outcome(Err(error), &diagnostics),
+        };
         let target = target(driver, &key.map(str::to_string));
-        driver.validate(&target)?;
+        if let Err(error) = driver.validate(&target) {
+            return finish_outcome(Err(error), &diagnostics);
+        }
         let ssh = ssh.as_deref().and_then(SshTarget::from_params);
-        let local_db = self.local_db.connect().map_err(database_error)?;
+        let local_db = match self.local_db.connect().map_err(database_error) {
+            Ok(local_db) => local_db,
+            Err(error) => return finish_outcome(Err(error), &diagnostics),
+        };
         let approvals = &self.ssh_host_keys;
-        tokio::select! {
+        let result = tokio::select! {
             biased;
             _ = stopped.changed() => Err(super::closed()),
-            result = test_connection(&local_db.connection, approvals, driver, target, ssh.as_ref()) => result,
-        }
+            result = test_connection(&local_db.connection, approvals, driver, target, ssh.as_ref(), &diagnostics) => result,
+        };
+        finish_outcome(result, &diagnostics)
     }
 
     pub async fn connect(
@@ -106,11 +127,13 @@ impl ApplicationServices {
             let target = target(driver, &key);
             driver.validate(&target)?;
             let ssh = ssh.as_deref().and_then(SshTarget::from_params);
+            let diagnostics = SshDiagnostics::disabled();
             let (target, tunnel) = open_route(
                 &local_db.connection,
                 &self.ssh_host_keys,
                 target,
                 ssh.as_ref(),
+                &diagnostics,
             )
             .await?;
             let connection = driver.connect(target).await?;

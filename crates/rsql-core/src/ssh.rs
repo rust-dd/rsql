@@ -38,6 +38,7 @@ impl Drop for SshTunnel {
 pub(super) struct Client {
     expected_fingerprint: Option<String>,
     rejected_key: Arc<Mutex<Option<String>>>,
+    diagnostics: diagnostics::SshDiagnostics,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -75,8 +76,14 @@ impl client::Handler for Client {
             .fingerprint(keys::HashAlg::Sha256)
             .to_string();
         if self.expected_fingerprint.as_deref() == Some(&fingerprint) {
+            self.diagnostics
+                .record(format!("Host key accepted: {fingerprint}"));
             Ok(true)
         } else {
+            let expected = self.expected_fingerprint.as_deref().unwrap_or("none");
+            self.diagnostics.record(format!(
+                "Host key not trusted: {fingerprint} (expected {expected})"
+            ));
             *self.rejected_key.lock().expect("host key lock poisoned") = Some(fingerprint);
             Ok(false)
         }
@@ -85,16 +92,23 @@ impl client::Handler for Client {
 
 async fn connect_ssh(
     connection: &SshConnection<'_>,
+    diagnostics: &diagnostics::SshDiagnostics,
 ) -> Result<client::Handle<Client>, TunnelError> {
+    diagnostics.record(format!(
+        "SSH connect to {}:{} as {}",
+        connection.host, connection.port, connection.user
+    ));
     let config = Arc::new(client::Config::default());
     let rejected_key = Arc::new(Mutex::new(None));
     let handler = Client {
         expected_fingerprint: connection.expected_fingerprint.clone(),
         rejected_key: Arc::clone(&rejected_key),
+        diagnostics: diagnostics.clone(),
     };
     let mut handle = client::connect(config, (connection.host, connection.port), handler)
         .await
         .map_err(|error| {
+            diagnostics.record(format!("TCP SSH connection failed: {error}"));
             if let Some(fingerprint) = rejected_key.lock().expect("host key lock poisoned").take() {
                 TunnelError::HostKey(fingerprint)
             } else {
@@ -104,6 +118,7 @@ async fn connect_ssh(
                 ))
             }
         })?;
+    diagnostics.record("SSH session established; authenticating");
     let ssh_user = connection.user;
     let ssh_password = connection.password;
     let ssh_key_path = connection.key_path;
@@ -118,9 +133,8 @@ async fn connect_ssh(
         key_path: ssh_key_path,
         default_identity_paths: &default_identity_paths,
     };
-    let diagnostics = diagnostics::SshDiagnostics::disabled();
-    let mut session = auth::RusshAuthSession::new(&mut handle, &diagnostics);
-    auth::authenticate(&mut session, &request, &diagnostics)
+    let mut session = auth::RusshAuthSession::new(&mut handle, diagnostics);
+    auth::authenticate(&mut session, &request, diagnostics)
         .await
         .map_err(|err| TunnelError::Connection(err.message))?;
     Ok(handle)
@@ -130,22 +144,32 @@ pub(crate) async fn start_tunnel(
     connection: &SshConnection<'_>,
     remote_host: &str,
     remote_port: u16,
+    diagnostics: &diagnostics::SshDiagnostics,
 ) -> Result<SshTunnel, TunnelError> {
-    let handle = tokio::time::timeout(std::time::Duration::from_secs(30), connect_ssh(connection))
-        .await
-        .map_err(|_| TunnelError::Connection("SSH connection timed out".into()))??;
+    let handle = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        connect_ssh(connection, diagnostics),
+    )
+    .await
+    .map_err(|_| {
+        diagnostics.record("SSH connection timed out after 30s");
+        TunnelError::Connection("SSH connection timed out".into())
+    })??;
     let handle = Arc::new(handle);
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| format!("Failed to bind local port: {}", e))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| {
+        diagnostics.record(format!("Failed to bind local tunnel port: {e}"));
+        format!("Failed to bind local port: {e}")
+    })?;
     let local_port = listener
         .local_addr()
         .map_err(|e| format!("Failed to get local addr: {}", e))?
         .port();
+    diagnostics.record(format!("Local tunnel bound on 127.0.0.1:{local_port}"));
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let remote_host = remote_host.to_string();
+    let proxy_diagnostics = diagnostics.clone();
 
     let accept_loop = tokio::spawn(async move {
         let mut proxies = tokio::task::JoinSet::new();
@@ -159,13 +183,15 @@ pub(crate) async fn start_tunnel(
                         Ok((local_stream, _)) => {
                             let handle = handle.clone();
                             let rh = remote_host.clone();
+                            let diag = proxy_diagnostics.clone();
                             proxies.spawn(async move {
-                                if let Err(e) = proxy(local_stream, &handle, &rh, remote_port).await {
+                                if let Err(e) = proxy(local_stream, &handle, &rh, remote_port, &diag).await {
                                     tracing::error!("SSH proxy error: {}", e);
                                 }
                             });
                         }
                         Err(e) => {
+                            proxy_diagnostics.record(format!("SSH tunnel accept error: {e}"));
                             tracing::error!("SSH tunnel accept error: {}", e);
                             break;
                         }
@@ -188,15 +214,18 @@ async fn proxy(
     handle: &client::Handle<Client>,
     remote_host: &str,
     remote_port: u16,
+    diagnostics: &diagnostics::SshDiagnostics,
 ) -> Result<(), String> {
     let channel = handle
         .channel_open_direct_tcpip(remote_host, remote_port as u32, "127.0.0.1", 0)
         .await
         .map_err(|e| {
-            format!(
+            let message = format!(
                 "SSH direct-tcpip to {}:{} failed: {}",
                 remote_host, remote_port, e
-            )
+            );
+            diagnostics.record(&message);
+            message
         })?;
 
     let mut stream = channel.into_stream();
