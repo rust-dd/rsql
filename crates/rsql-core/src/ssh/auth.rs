@@ -1,18 +1,19 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use russh::client::{AuthResult, KeyboardInteractiveAuthResponse};
+use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
+use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{self, HashAlg, PrivateKey, PrivateKeyWithHashAlg};
-use russh::{MethodKind, MethodSet};
+use russh::{AgentAuthError, MethodKind, MethodSet};
 
-use super::diagnostics::SshDiagnostics;
+use super::diagnostics::{SshDiagnostics, format_fingerprint, format_methods};
 
-#[allow(dead_code)]
 pub(crate) const MAX_PUBLIC_KEY_IDENTITIES: usize = 16;
-#[allow(dead_code)]
 pub(crate) const MAX_KEYBOARD_INTERACTIVE_ROUNDS: usize = 8;
+const DEFAULT_IDENTITY_NAMES: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
 
-#[allow(dead_code)]
 pub(crate) struct AuthRequest<'a> {
     pub user: &'a str,
     pub password: Option<&'a str>,
@@ -76,20 +77,17 @@ pub(crate) enum AuthAttempt {
     },
 }
 
-#[allow(dead_code)]
 pub(crate) enum AgentKeySource {
     Unavailable(String),
     Identities(Vec<AgentIdentity>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) enum AgentAuthOutcome {
     Auth(AuthResult),
     SignError(String),
 }
 
-#[allow(dead_code)]
 pub(crate) trait AuthSession {
     async fn best_supported_rsa_hash(&mut self) -> Result<Option<Option<HashAlg>>, russh::Error>;
 
@@ -131,18 +129,758 @@ pub(crate) trait AuthSession {
     ) -> Result<KeyboardInteractiveAuthResponse, russh::Error>;
 }
 
-#[allow(dead_code)]
+type DynAgentClient = AgentClient<Box<dyn AgentStream + Send + Unpin>>;
+
+pub(crate) struct RusshAuthSession<'a> {
+    handle: &'a mut client::Handle<super::Client>,
+    agent: Option<DynAgentClient>,
+    diagnostics: &'a SshDiagnostics,
+}
+
+impl<'a> RusshAuthSession<'a> {
+    pub(super) fn new(
+        handle: &'a mut client::Handle<super::Client>,
+        diagnostics: &'a SshDiagnostics,
+    ) -> Self {
+        Self {
+            handle,
+            agent: None,
+            diagnostics,
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn connect_agent() -> Result<DynAgentClient, String> {
+    AgentClient::connect_env()
+        .await
+        .map(AgentClient::dynamic)
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(windows)]
+async fn connect_agent() -> Result<DynAgentClient, String> {
+    match AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
+        Ok(client) => Ok(client.dynamic()),
+        Err(pipe_err) => AgentClient::connect_pageant()
+            .await
+            .map(AgentClient::dynamic)
+            .map_err(|pageant_err| format!("named pipe: {pipe_err}; pageant: {pageant_err}")),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn connect_agent() -> Result<DynAgentClient, String> {
+    Err("SSH agent is not supported on this platform".to_string())
+}
+
+impl AuthSession for RusshAuthSession<'_> {
+    async fn best_supported_rsa_hash(&mut self) -> Result<Option<Option<HashAlg>>, russh::Error> {
+        self.handle.best_supported_rsa_hash().await
+    }
+
+    async fn authenticate_publickey(
+        &mut self,
+        user: &str,
+        key: PrivateKeyWithHashAlg,
+    ) -> Result<AuthResult, russh::Error> {
+        self.handle.authenticate_publickey(user, key).await
+    }
+
+    async fn authenticate_publickey_direct(
+        &mut self,
+        user: &str,
+        key: PrivateKeyWithHashAlg,
+    ) -> Result<AuthResult, russh::Error> {
+        self.handle.authenticate_publickey_direct(user, key).await
+    }
+
+    async fn agent_identities(&mut self) -> AgentKeySource {
+        let mut agent = match connect_agent().await {
+            Ok(agent) => agent,
+            Err(reason) => return AgentKeySource::Unavailable(reason),
+        };
+        if let Some(binding) = self.handle.agent_session_binding()
+            && let Err(err) = agent.bind_session(binding, false).await
+        {
+            self.diagnostics
+                .record(format!("SSH agent session binding skipped: {err}"));
+        }
+        match agent.request_identities().await {
+            Ok(identities) => {
+                self.agent = Some(agent);
+                AgentKeySource::Identities(identities)
+            }
+            Err(err) => AgentKeySource::Unavailable(format!("failed to list identities: {err}")),
+        }
+    }
+
+    async fn authenticate_agent_identity(
+        &mut self,
+        user: &str,
+        identity: &AgentIdentity,
+        hash_alg: Option<HashAlg>,
+    ) -> Result<AgentAuthOutcome, russh::Error> {
+        let Some(agent) = self.agent.as_mut() else {
+            return Ok(AgentAuthOutcome::SignError("SSH agent disconnected".into()));
+        };
+        match self
+            .handle
+            .authenticate_publickey_with(user, identity.public_key().into_owned(), hash_alg, agent)
+            .await
+        {
+            Ok(result) => Ok(AgentAuthOutcome::Auth(result)),
+            Err(AgentAuthError::Send(_)) => Err(russh::Error::SendError),
+            Err(AgentAuthError::Key(err)) => Ok(AgentAuthOutcome::SignError(err.to_string())),
+        }
+    }
+
+    async fn authenticate_password(
+        &mut self,
+        user: &str,
+        password: &str,
+    ) -> Result<AuthResult, russh::Error> {
+        self.handle.authenticate_password(user, password).await
+    }
+
+    async fn authenticate_keyboard_interactive_start(
+        &mut self,
+        user: &str,
+    ) -> Result<KeyboardInteractiveAuthResponse, russh::Error> {
+        self.handle
+            .authenticate_keyboard_interactive_start(user, None::<String>)
+            .await
+    }
+
+    async fn authenticate_keyboard_interactive_respond(
+        &mut self,
+        responses: Vec<String>,
+    ) -> Result<KeyboardInteractiveAuthResponse, russh::Error> {
+        self.handle
+            .authenticate_keyboard_interactive_respond(responses)
+            .await
+    }
+}
+
+pub(crate) fn default_identity_paths() -> Vec<PathBuf> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let ssh_dir = home.join(".ssh");
+    DEFAULT_IDENTITY_NAMES
+        .into_iter()
+        .map(|name| ssh_dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 pub(crate) fn load_key(path: &str, passphrase: Option<&str>) -> Result<PrivateKey, keys::Error> {
     keys::load_secret_key(path, passphrase)
 }
 
-#[allow(dead_code)]
+fn key_load_reason(err: &keys::Error, passphrase_given: bool) -> String {
+    match err {
+        keys::Error::KeyIsEncrypted => "key is encrypted and no passphrase was provided".into(),
+        _ if passphrase_given => format!("could not read or decrypt key: {err}"),
+        _ => err.to_string(),
+    }
+}
+
+struct KeyTracker {
+    seen_fingerprints: HashSet<String>,
+    tried: usize,
+    skipped_cap: usize,
+    cached_rsa_hash: Option<Option<Option<HashAlg>>>,
+}
+
+impl KeyTracker {
+    fn new() -> Self {
+        Self {
+            seen_fingerprints: HashSet::new(),
+            tried: 0,
+            skipped_cap: 0,
+            cached_rsa_hash: None,
+        }
+    }
+
+    async fn rsa_hash_for<S: AuthSession>(
+        &mut self,
+        session: &mut S,
+        is_rsa: bool,
+        diagnostics: &SshDiagnostics,
+        attempts: &mut Vec<AuthAttempt>,
+    ) -> Result<Option<HashAlg>, AuthError> {
+        if !is_rsa {
+            return Ok(None);
+        }
+        let advertised = match self.cached_rsa_hash {
+            Some(cached) => cached,
+            None => match session.best_supported_rsa_hash().await {
+                Ok(value) => {
+                    self.cached_rsa_hash = Some(value);
+                    value
+                }
+                Err(err) => {
+                    attempts.push(AuthAttempt::TransportError {
+                        stage: "RSA signature negotiation".into(),
+                        reason: err.to_string(),
+                    });
+                    diagnostics.record(format!("RSA signature negotiation failed: {err}"));
+                    return Err(build_auth_error(attempts, false));
+                }
+            },
+        };
+        let (hash, label) = match advertised {
+            Some(Some(HashAlg::Sha512)) => (Some(HashAlg::Sha512), "rsa-sha2-512"),
+            Some(Some(HashAlg::Sha256)) => (Some(HashAlg::Sha256), "rsa-sha2-256"),
+            Some(Some(other)) => (Some(other), "rsa"),
+            Some(None) => (None, "ssh-rsa"),
+            None => (None, "rsa (server extension unavailable)"),
+        };
+        diagnostics.record(format!("RSA signature algorithm: {label}"));
+        Ok(hash)
+    }
+}
+
+fn record_rejection_details(partial_success: bool, remaining_methods: &MethodSet) -> String {
+    let mut parts = Vec::new();
+    if partial_success {
+        parts.push("partial success; additional method required".to_string());
+    }
+    if !remaining_methods.is_empty() {
+        parts.push(format!(
+            "server allows: {}",
+            format_methods(remaining_methods)
+        ));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("; {}", parts.join("; "))
+    }
+}
+
+fn remaining_allows(remaining: Option<&MethodSet>, method: MethodKind) -> bool {
+    match remaining {
+        Some(set) if !set.is_empty() => set.contains(&method),
+        _ => true,
+    }
+}
+
+struct AuthRunner<'a, S> {
+    session: &'a mut S,
+    user: &'a str,
+    diagnostics: &'a SshDiagnostics,
+    attempts: Vec<AuthAttempt>,
+    tracker: KeyTracker,
+    last_remaining: Option<MethodSet>,
+}
+
+impl<'a, S: AuthSession> AuthRunner<'a, S> {
+    fn new(session: &'a mut S, user: &'a str, diagnostics: &'a SshDiagnostics) -> Self {
+        Self {
+            session,
+            user,
+            diagnostics,
+            attempts: Vec::new(),
+            tracker: KeyTracker::new(),
+            last_remaining: None,
+        }
+    }
+
+    async fn try_file_key(
+        &mut self,
+        path: &str,
+        passphrase: Option<&str>,
+    ) -> Result<bool, AuthError> {
+        let source = path.to_string();
+        let passphrase_given = passphrase.is_some_and(|p| !p.is_empty());
+        let key = match load_key(path, passphrase.filter(|p| !p.is_empty())) {
+            Ok(key) => key,
+            Err(err) => {
+                let reason = key_load_reason(&err, passphrase_given);
+                self.diagnostics
+                    .record(format!("Key {source} could not be used: {reason}"));
+                self.attempts
+                    .push(AuthAttempt::KeyUnusable { source, reason });
+                return Ok(false);
+            }
+        };
+
+        let fingerprint = format_fingerprint(key.public_key());
+        if !self.tracker.seen_fingerprints.insert(fingerprint.clone()) {
+            self.diagnostics
+                .record(format!("Key {source} skipped (duplicate {fingerprint})"));
+            self.attempts.push(AuthAttempt::KeySkipped {
+                source,
+                reason: format!("duplicate fingerprint {fingerprint}"),
+            });
+            return Ok(false);
+        }
+
+        if self.tracker.tried >= MAX_PUBLIC_KEY_IDENTITIES {
+            self.tracker.skipped_cap += 1;
+            return Ok(false);
+        }
+
+        let hash_alg = self
+            .tracker
+            .rsa_hash_for(
+                self.session,
+                key.algorithm().is_rsa(),
+                self.diagnostics,
+                &mut self.attempts,
+            )
+            .await?;
+        self.tracker.tried += 1;
+        let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+        self.attempts.push(AuthAttempt::KeyLoaded {
+            source: source.clone(),
+            fingerprint: fingerprint.clone(),
+        });
+        self.diagnostics
+            .record(format!("Public key attempt: {source} ({fingerprint})"));
+
+        match self
+            .session
+            .authenticate_publickey(self.user, key_with_hash.clone())
+            .await
+        {
+            Ok(AuthResult::Success) => {
+                self.diagnostics
+                    .record(format!("Public key accepted: {source} ({fingerprint})"));
+                return Ok(true);
+            }
+            Ok(AuthResult::Failure {
+                remaining_methods,
+                partial_success,
+            }) => {
+                let details = record_rejection_details(partial_success, &remaining_methods);
+                self.diagnostics
+                    .record(format!("Public key rejected: {source}{details}"));
+                let try_direct =
+                    !partial_success && remaining_methods.contains(&MethodKind::PublicKey);
+                self.last_remaining = Some(remaining_methods.clone());
+                self.attempts.push(AuthAttempt::KeyRejected {
+                    source: source.clone(),
+                    fingerprint: fingerprint.clone(),
+                    direct: false,
+                    partial_success,
+                    remaining_methods,
+                });
+                if try_direct {
+                    self.diagnostics.record(format!(
+                        "Public key direct-signed attempt: {source} ({fingerprint})"
+                    ));
+                    match self
+                        .session
+                        .authenticate_publickey_direct(self.user, key_with_hash)
+                        .await
+                    {
+                        Ok(AuthResult::Success) => {
+                            self.diagnostics.record(format!(
+                                "Public key direct-signed accepted: {source} ({fingerprint})"
+                            ));
+                            return Ok(true);
+                        }
+                        Ok(AuthResult::Failure {
+                            remaining_methods,
+                            partial_success,
+                        }) => {
+                            let details =
+                                record_rejection_details(partial_success, &remaining_methods);
+                            self.diagnostics.record(format!(
+                                "Public key direct-signed rejected: {source}{details}"
+                            ));
+                            self.last_remaining = Some(remaining_methods.clone());
+                            self.attempts.push(AuthAttempt::KeyRejected {
+                                source,
+                                fingerprint,
+                                direct: true,
+                                partial_success,
+                                remaining_methods,
+                            });
+                        }
+                        Err(err) => {
+                            self.attempts.push(AuthAttempt::TransportError {
+                                stage: format!("public key direct ({source})"),
+                                reason: err.to_string(),
+                            });
+                            self.diagnostics.record(format!(
+                                "Public key direct-signed session error for {source}: {err}"
+                            ));
+                            return Err(build_auth_error(&self.attempts, false));
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                self.attempts.push(AuthAttempt::TransportError {
+                    stage: format!("public key ({source})"),
+                    reason: err.to_string(),
+                });
+                self.diagnostics
+                    .record(format!("Public key session error for {source}: {err}"));
+                return Err(build_auth_error(&self.attempts, false));
+            }
+        }
+        Ok(false)
+    }
+
+    async fn try_agent_keys(&mut self) -> Result<bool, AuthError> {
+        let identities = match self.session.agent_identities().await {
+            AgentKeySource::Unavailable(reason) => {
+                self.diagnostics
+                    .record(format!("SSH agent unavailable: {reason}"));
+                self.attempts.push(AuthAttempt::AgentUnavailable { reason });
+                return Ok(false);
+            }
+            AgentKeySource::Identities(identities) => identities,
+        };
+        self.diagnostics.record(format!(
+            "SSH agent reported {} identity(ies)",
+            identities.len()
+        ));
+
+        for identity in identities {
+            if matches!(identity, AgentIdentity::Certificate { .. }) {
+                self.diagnostics
+                    .record("SSH agent certificate identity skipped (not supported)");
+                continue;
+            }
+            let fingerprint = format_fingerprint(&identity.public_key());
+            if !self.tracker.seen_fingerprints.insert(fingerprint.clone()) {
+                self.diagnostics
+                    .record(format!("SSH agent key skipped (duplicate {fingerprint})"));
+                continue;
+            }
+            if self.tracker.tried >= MAX_PUBLIC_KEY_IDENTITIES {
+                self.tracker.skipped_cap += 1;
+                continue;
+            }
+            let is_rsa = identity.public_key().algorithm().is_rsa();
+            let hash_alg = self
+                .tracker
+                .rsa_hash_for(self.session, is_rsa, self.diagnostics, &mut self.attempts)
+                .await?;
+            self.tracker.tried += 1;
+            self.diagnostics
+                .record(format!("SSH agent key attempt: {fingerprint}"));
+            match self
+                .session
+                .authenticate_agent_identity(self.user, &identity, hash_alg)
+                .await
+            {
+                Ok(AgentAuthOutcome::Auth(AuthResult::Success)) => {
+                    self.diagnostics
+                        .record(format!("SSH agent key accepted: {fingerprint}"));
+                    return Ok(true);
+                }
+                Ok(AgentAuthOutcome::Auth(AuthResult::Failure {
+                    remaining_methods,
+                    partial_success,
+                })) => {
+                    let details = record_rejection_details(partial_success, &remaining_methods);
+                    self.diagnostics
+                        .record(format!("SSH agent key rejected: {fingerprint}{details}"));
+                    self.last_remaining = Some(remaining_methods.clone());
+                    self.attempts.push(AuthAttempt::KeyRejected {
+                        source: format!("agent key {fingerprint}"),
+                        fingerprint,
+                        direct: false,
+                        partial_success,
+                        remaining_methods,
+                    });
+                }
+                Ok(AgentAuthOutcome::SignError(reason)) => {
+                    self.diagnostics.record(format!(
+                        "SSH agent key signing failed: {fingerprint} ({reason})"
+                    ));
+                    self.attempts.push(AuthAttempt::AgentSignFailed {
+                        fingerprint,
+                        reason,
+                    });
+                }
+                Err(err) => {
+                    self.attempts.push(AuthAttempt::TransportError {
+                        stage: format!("agent key ({fingerprint})"),
+                        reason: err.to_string(),
+                    });
+                    self.diagnostics.record(format!(
+                        "SSH agent key session error: {fingerprint} ({err})"
+                    ));
+                    return Err(build_auth_error(&self.attempts, false));
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    async fn try_keyboard_interactive(&mut self, password: &str) -> Result<bool, AuthError> {
+        self.diagnostics
+            .record("Keyboard-interactive authentication attempted");
+        let mut response = match self
+            .session
+            .authenticate_keyboard_interactive_start(self.user)
+            .await
+        {
+            Ok(response) => response,
+            Err(err) => {
+                self.attempts.push(AuthAttempt::TransportError {
+                    stage: "keyboard-interactive".into(),
+                    reason: err.to_string(),
+                });
+                self.diagnostics
+                    .record(format!("Keyboard-interactive session error: {err}"));
+                return Err(build_auth_error(&self.attempts, false));
+            }
+        };
+
+        let mut rounds = 0usize;
+        loop {
+            match response {
+                KeyboardInteractiveAuthResponse::Success => {
+                    self.diagnostics
+                        .record("Keyboard-interactive authentication accepted");
+                    return Ok(true);
+                }
+                KeyboardInteractiveAuthResponse::Failure {
+                    remaining_methods,
+                    partial_success,
+                } => {
+                    let details = record_rejection_details(partial_success, &remaining_methods);
+                    self.diagnostics
+                        .record(format!("Keyboard-interactive rejected{details}"));
+                    self.attempts
+                        .push(AuthAttempt::KeyboardInteractiveRejected {
+                            partial_success,
+                            remaining_methods,
+                        });
+                    return Ok(false);
+                }
+                KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                    if prompts.iter().any(|prompt| prompt.echo) {
+                        let reason = "server requested echoed interactive input".to_string();
+                        self.diagnostics
+                            .record(format!("Keyboard-interactive skipped: {reason}"));
+                        self.attempts
+                            .push(AuthAttempt::KeyboardInteractiveSkipped { reason });
+                        return Ok(false);
+                    }
+                    if rounds >= MAX_KEYBOARD_INTERACTIVE_ROUNDS {
+                        self.diagnostics.record(format!(
+                            "Keyboard-interactive stopped after {MAX_KEYBOARD_INTERACTIVE_ROUNDS} rounds"
+                        ));
+                        self.attempts
+                            .push(AuthAttempt::KeyboardInteractiveRoundLimit {
+                                max_rounds: MAX_KEYBOARD_INTERACTIVE_ROUNDS,
+                            });
+                        return Ok(false);
+                    }
+                    rounds += 1;
+                    let responses = vec![password.to_owned(); prompts.len()];
+                    self.diagnostics.record(format!(
+                        "Keyboard-interactive responded to {} non-echo prompt(s) (round {rounds})",
+                        prompts.len()
+                    ));
+                    response = match self
+                        .session
+                        .authenticate_keyboard_interactive_respond(responses)
+                        .await
+                    {
+                        Ok(next) => next,
+                        Err(err) => {
+                            self.attempts.push(AuthAttempt::TransportError {
+                                stage: "keyboard-interactive".into(),
+                                reason: err.to_string(),
+                            });
+                            self.diagnostics
+                                .record(format!("Keyboard-interactive session error: {err}"));
+                            return Err(build_auth_error(&self.attempts, false));
+                        }
+                    };
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn authenticate<S: AuthSession>(
-    _session: &mut S,
-    _request: &AuthRequest<'_>,
-    _diagnostics: &SshDiagnostics,
+    session: &mut S,
+    request: &AuthRequest<'_>,
+    diagnostics: &SshDiagnostics,
 ) -> Result<(), AuthError> {
-    todo!("implement SSH authentication orchestration in step 2")
+    let mut runner = AuthRunner::new(session, request.user, diagnostics);
+    let password = request.password.filter(|p| !p.is_empty());
+    let explicit_key = request.key_path.filter(|p| !p.is_empty());
+    let mut credential_tried = false;
+
+    if let Some(key_path) = explicit_key {
+        credential_tried = true;
+        if runner.try_file_key(key_path, password).await? {
+            return Ok(());
+        }
+    }
+
+    let tried_before_agent = runner.tracker.tried;
+    if runner.try_agent_keys().await? {
+        return Ok(());
+    }
+    if runner.tracker.tried > tried_before_agent {
+        credential_tried = true;
+    }
+
+    if explicit_key.is_none() {
+        let tried_before_defaults = runner.tracker.tried;
+        for path in request.default_identity_paths {
+            let path_str = path.to_string_lossy();
+            if runner.try_file_key(&path_str, password).await? {
+                return Ok(());
+            }
+        }
+        if runner.tracker.tried > tried_before_defaults {
+            credential_tried = true;
+        }
+    }
+
+    if runner.tracker.skipped_cap > 0 {
+        runner.diagnostics.record(format!(
+            "Skipped {} untried public-key identity(ies) (limit {MAX_PUBLIC_KEY_IDENTITIES})",
+            runner.tracker.skipped_cap
+        ));
+    }
+
+    if let Some(password) = password {
+        if remaining_allows(runner.last_remaining.as_ref(), MethodKind::Password) {
+            credential_tried = true;
+            runner
+                .diagnostics
+                .record("Password authentication attempted");
+            match runner
+                .session
+                .authenticate_password(runner.user, password)
+                .await
+            {
+                Ok(AuthResult::Success) => {
+                    runner
+                        .diagnostics
+                        .record("Password authentication accepted");
+                    return Ok(());
+                }
+                Ok(AuthResult::Failure {
+                    remaining_methods,
+                    partial_success,
+                }) => {
+                    let details = record_rejection_details(partial_success, &remaining_methods);
+                    runner
+                        .diagnostics
+                        .record(format!("Password rejected{details}"));
+                    runner.last_remaining = Some(remaining_methods.clone());
+                    runner.attempts.push(AuthAttempt::PasswordRejected {
+                        partial_success,
+                        remaining_methods,
+                    });
+                }
+                Err(err) => {
+                    runner.attempts.push(AuthAttempt::TransportError {
+                        stage: "password".into(),
+                        reason: err.to_string(),
+                    });
+                    runner
+                        .diagnostics
+                        .record(format!("Password session error: {err}"));
+                    return Err(build_auth_error(&runner.attempts, false));
+                }
+            }
+        }
+
+        if remaining_allows(
+            runner.last_remaining.as_ref(),
+            MethodKind::KeyboardInteractive,
+        ) {
+            credential_tried = true;
+            if runner.try_keyboard_interactive(password).await? {
+                return Ok(());
+            }
+        }
+    }
+
+    runner.diagnostics.record("Authentication failed");
+    Err(build_auth_error(&runner.attempts, !credential_tried))
+}
+
+fn summarize_attempt(attempt: &AuthAttempt) -> Option<String> {
+    match attempt {
+        AuthAttempt::KeyLoaded { .. } => None,
+        AuthAttempt::KeyUnusable { source, reason } => {
+            Some(format!("key {source}: unusable ({reason})"))
+        }
+        AuthAttempt::KeySkipped { source, reason } => {
+            Some(format!("key {source}: skipped ({reason})"))
+        }
+        AuthAttempt::KeyRejected {
+            source,
+            direct,
+            partial_success,
+            remaining_methods,
+            ..
+        } => {
+            let mode = if *direct { " (direct-signed)" } else { "" };
+            let details = record_rejection_details(*partial_success, remaining_methods);
+            Some(format!("key {source}{mode}: rejected{details}"))
+        }
+        AuthAttempt::AgentUnavailable { reason } => Some(format!("agent: unavailable ({reason})")),
+        AuthAttempt::AgentSignFailed {
+            fingerprint,
+            reason,
+        } => Some(format!(
+            "agent key {fingerprint}: signing failed ({reason})"
+        )),
+        AuthAttempt::PasswordRejected {
+            partial_success,
+            remaining_methods,
+        } => {
+            let details = record_rejection_details(*partial_success, remaining_methods);
+            Some(format!("password: rejected{details}"))
+        }
+        AuthAttempt::KeyboardInteractiveSkipped { reason } => {
+            Some(format!("keyboard-interactive: skipped ({reason})"))
+        }
+        AuthAttempt::KeyboardInteractiveRejected {
+            partial_success,
+            remaining_methods,
+        } => {
+            let details = record_rejection_details(*partial_success, remaining_methods);
+            Some(format!("keyboard-interactive: rejected{details}"))
+        }
+        AuthAttempt::KeyboardInteractiveRoundLimit { max_rounds } => Some(format!(
+            "keyboard-interactive: stopped after {max_rounds} rounds"
+        )),
+        AuthAttempt::TransportError { stage, reason } => {
+            Some(format!("{stage}: session error ({reason})"))
+        }
+    }
+}
+
+fn build_auth_error(attempts: &[AuthAttempt], no_credentials: bool) -> AuthError {
+    let message = if no_credentials {
+        "SSH authentication failed: no authentication method succeeded (no key file, agent identity, default identity, or password available). Enable Debug SSH session and run Test Connection for details.".to_string()
+    } else {
+        let details = attempts
+            .iter()
+            .filter_map(summarize_attempt)
+            .collect::<Vec<_>>()
+            .join("; ");
+        if details.is_empty() {
+            "SSH authentication failed: all methods exhausted. Enable Debug SSH session and run Test Connection for details.".to_string()
+        } else {
+            format!("SSH authentication failed: {details}")
+        }
+    };
+    AuthError {
+        message,
+        attempts: attempts.to_vec(),
+    }
 }
 
 #[allow(dead_code)]

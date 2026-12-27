@@ -12,6 +12,7 @@ structure = ["rsql-pgsql/structure"]
 
 [dependencies]
 chrono = { workspace = true }
+dirs = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 libsql = { workspace = true }
