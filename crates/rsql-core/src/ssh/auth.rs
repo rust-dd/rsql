@@ -380,11 +380,19 @@ fn record_rejection_details(partial_success: bool, remaining_methods: &MethodSet
     }
 }
 
+/// A server may omit the list of methods it still accepts, which `russh`
+/// reports as an empty set. Only a non-empty list rules a method out.
 fn remaining_allows(remaining: Option<&MethodSet>, method: MethodKind) -> bool {
     match remaining {
         Some(set) if !set.is_empty() => set.contains(&method),
         _ => true,
     }
+}
+
+/// Only a password prompt may receive the account password. Other prompts ask
+/// for tokens or one-time codes, and answering them would reveal the password.
+fn is_password_prompt(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("password")
 }
 
 struct AuthRunner<'a, S> {
@@ -680,8 +688,17 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
                     return Ok(false);
                 }
                 KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                    if prompts.iter().any(|prompt| prompt.echo) {
-                        let reason = "server requested echoed interactive input".to_string();
+                    let reason = if prompts.iter().any(|prompt| prompt.echo) {
+                        "server requested echoed interactive input".to_string()
+                    } else if prompts
+                        .iter()
+                        .any(|prompt| !is_password_prompt(&prompt.prompt))
+                    {
+                        "server requested interactive input other than a password".to_string()
+                    } else {
+                        String::new()
+                    };
+                    if !reason.is_empty() {
                         self.diagnostics
                             .record(format!("Keyboard-interactive skipped: {reason}"));
                         self.attempts
@@ -701,7 +718,7 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
                     rounds += 1;
                     let responses = vec![password.to_owned(); prompts.len()];
                     self.diagnostics.record(format!(
-                        "Keyboard-interactive responded to {} non-echo prompt(s) (round {rounds})",
+                        "Keyboard-interactive responded to {} password prompt(s) (round {rounds})",
                         prompts.len()
                     ));
                     response = match self
@@ -1688,6 +1705,55 @@ mod tests {
                 .iter()
                 .any(|attempt| matches!(attempt, AuthAttempt::KeyboardInteractiveSkipped { .. }))
         );
+    }
+
+    #[tokio::test]
+    async fn keyboard_interactive_sends_password_only_to_password_prompts() {
+        let secret_password = "must-not-be-sent-as-token";
+        let mut session = FakeAuthSession::default();
+        session
+            .password_results
+            .push_back(Ok(FakeAuthSession::failure(
+                &[MethodKind::KeyboardInteractive],
+                false,
+            )));
+        session.ki_start_result = Some(Ok(KeyboardInteractiveAuthResponse::InfoRequest {
+            name: "MFA".into(),
+            instructions: "Enter your token".into(),
+            prompts: vec![Prompt {
+                prompt: "Token:".into(),
+                echo: false,
+            }],
+        }));
+        session
+            .ki_respond_results
+            .push_back(Ok(KeyboardInteractiveAuthResponse::Success));
+
+        let request = AuthRequest {
+            user: "ubuntu",
+            password: Some(secret_password),
+            key_path: None,
+            default_identity_paths: &[],
+        };
+        let diag = SshDiagnostics::enabled();
+
+        let err = authenticate(&mut session, &request, &diag)
+            .await
+            .expect_err("a token prompt must not be answered with the password");
+
+        assert!(
+            !session
+                .calls
+                .iter()
+                .any(|call| matches!(call, RecordedCall::KeyboardInteractiveRespond { .. }))
+        );
+        assert!(
+            err.attempts
+                .iter()
+                .any(|attempt| matches!(attempt, AuthAttempt::KeyboardInteractiveSkipped { .. }))
+        );
+        assert!(!err.message.contains(secret_password));
+        assert!(!diag.render().unwrap().contains(secret_password));
     }
 
     #[tokio::test]
