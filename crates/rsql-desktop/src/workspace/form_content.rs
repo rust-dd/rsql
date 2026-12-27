@@ -231,7 +231,11 @@ impl Workspace {
             .px(padding);
         let (body, footer) = if let Some(key) = challenge {
             (
-                body.child(challenge_details(key)),
+                body.child(challenge_details(key)).children(
+                    f.challenge_log
+                        .as_ref()
+                        .map(|log| self.ssh_log_panel(f, log, cx)),
+                ),
                 self.trust_footer(key, cx),
             )
         } else {
@@ -272,11 +276,15 @@ impl Workspace {
                             }),
                     )
                 })
-                .children(
-                    f.feedback
-                        .as_ref()
-                        .map(|feedback| self.feedback(feedback, cx)),
-                ),
+                .children(f.feedback.as_ref().map(|feedback| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(8.))
+                        .child(self.feedback(feedback, cx))
+                        .children(feedback.ssh_log().map(|log| self.ssh_log_panel(f, log, cx)))
+                })),
                 self.form_footer(f, cx),
             )
         };
@@ -466,6 +474,75 @@ impl Workspace {
                     }),
             )
     }
+
+    fn ssh_log_panel(&self, f: &Form, log: &Arc<String>, cx: &Context<Self>) -> impl IntoElement {
+        let original = log.clone();
+        let editor = f
+            .ssh_log_editor
+            .as_ref()
+            .filter(|(stored, _)| Arc::ptr_eq(stored, log))
+            .map(|(_, editor)| editor.clone());
+        let theme = cx.theme();
+        div()
+            .id("connection-ssh-log")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border.opacity(0.5))
+            .bg(theme.muted.opacity(0.2))
+            .p(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .text_color(theme.muted_foreground)
+                            .child("SSH debug log"),
+                    )
+                    .child(
+                        button_style(
+                            Press::new("connection-ssh-log-copy")
+                                .accessibility_label("Copy SSH log")
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.copy_form_result(original.clone(), cx);
+                                })),
+                            ButtonStyle::Outline,
+                            cx,
+                        )
+                        .h(px(28.))
+                        .px(px(10.))
+                        .child("Copy SSH log"),
+                    ),
+            )
+            .when_some(editor, |panel, editor| {
+                panel.child(
+                    div()
+                        .h(px(180.))
+                        .w_full()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme.border.opacity(0.4))
+                        .bg(theme.input.opacity(0.8))
+                        .overflow_hidden()
+                        .child(
+                            Editor::new(&editor)
+                                .readonly(true)
+                                .appearance(false)
+                                .aria_label("SSH debug log")
+                                .h_full(),
+                        ),
+                )
+            })
+    }
 }
 
 fn footer() -> Div {
@@ -488,7 +565,7 @@ fn field_pair(f: &Form, first: Field, second: Field, gap: Pixels, w: &Window, cx
         .child(div().min_w_0().flex_1().child(f.field(second, w, cx)))
 }
 
-fn ssh_panel(f: &Form, w: &Window, cx: &App) -> impl IntoElement {
+fn ssh_panel(f: &Form, w: &Window, cx: &Context<Workspace>) -> impl IntoElement {
     div()
         .id("connection-ssh-panel")
         .flex()
@@ -510,6 +587,7 @@ fn ssh_panel(f: &Form, w: &Window, cx: &App) -> impl IntoElement {
         .child(f.field(Field::SshUser, w, cx))
         .child(f.field(Field::SshPassword, w, cx))
         .child(f.field(Field::KeyPath, w, cx))
+        .child(f.debug_ssh_field(w, cx))
 }
 
 fn challenge_details(key: &Challenge) -> Div {

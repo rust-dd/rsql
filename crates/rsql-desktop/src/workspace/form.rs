@@ -16,7 +16,10 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
     select::{SearchableVec, SelectEvent, SelectState},
 };
-use rsql_desktop::{connection::ConnectionProfile, profile_service::Challenge};
+use rsql_desktop::{
+    connection::ConnectionProfile,
+    profile_service::{Challenge, RouteReply},
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -61,16 +64,21 @@ pub(super) struct Form {
     driver: Option<Entity<DriverState>>,
     options: Vec<OptionInput>,
     ssh_focus: FocusHandle,
+    debug_ssh: bool,
+    debug_ssh_focus: FocusHandle,
     field_rows: Vec<FocusRow>,
     url_row: FocusRow,
     ssl_row: FocusRow,
     ssh_row: FocusRow,
+    debug_ssh_row: FocusRow,
     scroll: ScrollHandle,
     initial_focus: std::cell::Cell<bool>,
     auto_name: Option<String>,
     url_error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
     challenge: Option<(Challenge, Operation, ConnectionProfile)>,
+    challenge_log: Option<Arc<String>>,
+    ssh_log_editor: Option<(Arc<String>, Entity<EditorState>)>,
     job: Option<RouteJob>,
     saving: bool,
     connecting: Option<rsql_core::services::ProjectTicket>,
@@ -195,6 +203,8 @@ impl Workspace {
 
         let ssh_focus = cx.focus_handle();
         let ssh_row = FocusRow::new(ssh_focus.clone(), &scroll);
+        let debug_ssh_focus = cx.focus_handle();
+        let debug_ssh_row = FocusRow::new(debug_ssh_focus.clone(), &scroll);
         self.navigation.form = Some(Form {
             profile,
             mode,
@@ -205,16 +215,21 @@ impl Workspace {
             driver,
             options,
             ssh_focus,
+            debug_ssh: false,
+            debug_ssh_focus,
             field_rows,
             url_row,
             ssl_row,
             ssh_row,
+            debug_ssh_row,
             scroll,
             initial_focus: true.into(),
             auto_name: None,
             url_error: None,
             _subscriptions: subscriptions,
             challenge: None,
+            challenge_log: None,
+            ssh_log_editor: None,
             job: None,
             saving: false,
             connecting: None,
@@ -258,6 +273,8 @@ impl Workspace {
                 release = Some(f.profile.id.clone());
             }
             f.challenge = None;
+            f.challenge_log = None;
+            f.ssh_log_editor = None;
             f.feedback = None;
         }
         if let Some(id) = release {
@@ -425,6 +442,8 @@ impl Workspace {
         let retry = approval.is_some();
         let routes = self.session.routes.clone();
         let target = p.clone();
+        let debug_ssh =
+            op == Operation::Test && self.navigation.form.as_ref().is_some_and(|f| f.debug_ssh);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
         let work = self.session.runtime.spawn(async move {
@@ -432,15 +451,19 @@ impl Workspace {
                 Some(id) => routes.trust(&id).await,
                 None => Ok(()),
             };
-            let result = match trust {
-                Ok(()) => routes.request(&target, op == Operation::Test).await,
-                Err(error) => Err(error),
+            let reply = match trust {
+                Ok(()) => {
+                    routes
+                        .request(&target, op == Operation::Test, debug_ssh)
+                        .await
+                }
+                Err(error) => RouteReply::plain(Err(error)),
             };
             tokio::task::spawn_blocking(move || {
                 if worker_cancelled.load(Ordering::Acquire) {
                     return None;
                 }
-                let result = Outcome::prepare(result, &target, op, retry);
+                let result = Outcome::prepare(reply, &target, op, retry);
                 (!worker_cancelled.load(Ordering::Acquire)).then_some(result)
             })
             .await
@@ -499,6 +522,7 @@ impl Workspace {
         }
         f.job = None;
         f.challenge = None;
+        f.challenge_log = None;
         match result {
             Outcome::Connected => {
                 let ticket = f.connecting.take();
@@ -507,22 +531,28 @@ impl Workspace {
                     self.publish_connection(&p.id, &ticket, cx);
                 }
             }
-            Outcome::Trust(challenge) => {
+            Outcome::Trust(challenge, ssh_log) => {
                 f.challenge = Some((challenge, op, p));
+                f.challenge_log = ssh_log.clone();
                 f.feedback = None;
+                self.sync_ssh_log_editor(ssh_log, cx);
                 self.reveal_form(cx);
             }
             Outcome::Feedback(feedback) => {
+                let ssh_log = feedback.ssh_log().cloned();
                 if op == Operation::Connect {
                     self.toasts.show(feedback.connection_failed(&p), cx);
                 }
                 f.feedback = Some(feedback);
-                f.scroll.scroll_to_bottom();
-                if op == Operation::Connect {
-                    f.connecting = None;
-                    self.navigation.status.insert(p.id, "Failed".into());
-                    if !self.navigation.modal_open {
-                        self.close_form(cx);
+                self.sync_ssh_log_editor(ssh_log, cx);
+                if let Some(f) = self.navigation.form.as_mut() {
+                    f.scroll.scroll_to_bottom();
+                    if op == Operation::Connect {
+                        f.connecting = None;
+                        self.navigation.status.insert(p.id, "Failed".into());
+                        if !self.navigation.modal_open {
+                            self.close_form(cx);
+                        }
                     }
                 }
             }
@@ -530,12 +560,47 @@ impl Workspace {
         cx.notify();
     }
 
+    fn sync_ssh_log_editor(&mut self, log: Option<Arc<String>>, cx: &mut Context<Self>) {
+        let Some(f) = self.navigation.form.as_mut() else {
+            return;
+        };
+        let Some(log) = log.filter(|text| !text.is_empty()) else {
+            f.ssh_log_editor = None;
+            return;
+        };
+        let window = f.window;
+        let existing = f.ssh_log_editor.take().map(|(_, editor)| editor);
+        let text = log.as_ref().clone();
+        let updated = window.update(cx, |_, w, cx| match existing {
+            Some(editor) => {
+                editor.update(cx, |state, cx| state.set_value(text, w, cx));
+                editor
+            }
+            None => cx.new(|cx| EditorState::new(w, cx).default_value(text)),
+        });
+        if let Some(f) = self.navigation.form.as_mut() {
+            if let Ok(editor) = updated {
+                f.ssh_log_editor = Some((log, editor));
+            } else {
+                f.ssh_log_editor = None;
+            }
+        }
+    }
+
     fn current_form_result(&self, result: &Arc<String>) -> bool {
-        self.navigation
-            .form
-            .as_ref()
-            .and_then(|form| form.feedback.as_ref())
-            .is_some_and(|feedback| Arc::ptr_eq(&feedback.message().full, result))
+        self.navigation.form.as_ref().is_some_and(|form| {
+            form.feedback.as_ref().is_some_and(|feedback| {
+                let message = feedback.message();
+                Arc::ptr_eq(&message.full, result)
+                    || message
+                        .ssh_log
+                        .as_ref()
+                        .is_some_and(|log| Arc::ptr_eq(log, result))
+            }) || form
+                .challenge_log
+                .as_ref()
+                .is_some_and(|log| Arc::ptr_eq(log, result))
+        })
     }
 
     fn copy_form_result(&self, result: Arc<String>, cx: &mut Context<Self>) {
