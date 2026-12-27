@@ -258,7 +258,7 @@ mod tests {
 
         let log = "\
 [+0ms] SSH connect to bastion.example.com:22 as ubuntu\n\
-[+15ms] Host key accepted: SHA256:CnllZf16CnzYv28uZF/RiYZEj+aYpb2qf128YZ5ub2k\n\
+[+15ms] Host key accepted: SHA256:ExampleFingerprintForUnitTestOnly1234567890\n\
 [+20ms] Key /home/ubuntu/.ssh/id_ed25519 rejected (ssh-secret-pass-654)\n\
 [+40ms] Database auth failed for db-secret-pass-987\n\
 [+41ms] Authentication failed";
@@ -269,7 +269,7 @@ mod tests {
         assert!(sanitized.contains("bastion.example.com:22"));
         assert!(sanitized.contains("ubuntu"));
         assert!(sanitized.contains("/home/ubuntu/.ssh/id_ed25519"));
-        assert!(sanitized.contains("SHA256:CnllZf16CnzYv28uZF/RiYZEj+aYpb2qf128YZ5ub2k"));
+        assert!(sanitized.contains("SHA256:ExampleFingerprintForUnitTestOnly1234567890"));
         assert!(sanitized.contains("Authentication failed"));
     }
 }
