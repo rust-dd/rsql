@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use russh::client;
-use russh::keys::{self, PrivateKeyWithHashAlg};
+use russh::keys;
 
 pub struct SshTunnel {
     pub local_port: u16,
@@ -35,7 +35,7 @@ impl Drop for SshTunnel {
     }
 }
 
-struct Client {
+pub(super) struct Client {
     expected_fingerprint: Option<String>,
     rejected_key: Arc<Mutex<Option<String>>>,
 }
@@ -107,42 +107,23 @@ async fn connect_ssh(
     let ssh_user = connection.user;
     let ssh_password = connection.password;
     let ssh_key_path = connection.key_path;
-
-    if let Some(key_path) = ssh_key_path
-        && !key_path.is_empty()
-    {
-        match keys::load_secret_key(key_path, ssh_password) {
-            Ok(key) => {
-                let key = PrivateKeyWithHashAlg::new(Arc::new(key), None);
-                let result = handle
-                    .authenticate_publickey(ssh_user, key)
-                    .await
-                    .map_err(|e| format!("SSH key auth failed: {}", e))?;
-                if result.success() {
-                    return Ok(handle);
-                }
-            }
-            Err(e) => {
-                tracing::warn!("Failed to load SSH key {}: {}", key_path, e);
-            }
-        }
-    }
-
-    if let Some(password) = ssh_password
-        && !password.is_empty()
-    {
-        let result = handle
-            .authenticate_password(ssh_user, password)
-            .await
-            .map_err(|e| format!("SSH password auth failed: {}", e))?;
-        if result.success() {
-            return Ok(handle);
-        }
-    }
-
-    Err("SSH authentication failed: all methods exhausted"
-        .to_string()
-        .into())
+    let default_identity_paths = if ssh_key_path.is_none_or(str::is_empty) {
+        auth::default_identity_paths()
+    } else {
+        Vec::new()
+    };
+    let request = auth::AuthRequest {
+        user: ssh_user,
+        password: ssh_password,
+        key_path: ssh_key_path,
+        default_identity_paths: &default_identity_paths,
+    };
+    let diagnostics = diagnostics::SshDiagnostics::disabled();
+    let mut session = auth::RusshAuthSession::new(&mut handle, &diagnostics);
+    auth::authenticate(&mut session, &request, &diagnostics)
+        .await
+        .map_err(|err| TunnelError::Connection(err.message))?;
+    Ok(handle)
 }
 
 pub(crate) async fn start_tunnel(

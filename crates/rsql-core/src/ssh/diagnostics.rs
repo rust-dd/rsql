@@ -10,18 +10,15 @@ pub(crate) const TRUNCATION_MARKER: &str = "... (SSH debug log truncated)";
 
 /// Optional per-attempt collector for ordered, bounded SSH diagnostic events.
 #[derive(Clone, Default)]
-#[allow(dead_code)]
 pub(crate) struct SshDiagnostics {
     inner: Option<Arc<DiagnosticsState>>,
 }
 
-#[allow(dead_code)]
 struct DiagnosticsState {
     started: Instant,
     events: Mutex<EventBuffer>,
 }
 
-#[allow(dead_code)]
 struct EventBuffer {
     lines: Vec<String>,
     bytes: usize,
@@ -31,7 +28,16 @@ struct EventBuffer {
 #[allow(dead_code)]
 impl SshDiagnostics {
     pub(crate) fn enabled() -> Self {
-        todo!("implement SshDiagnostics::enabled in step 2/3")
+        Self {
+            inner: Some(Arc::new(DiagnosticsState {
+                started: Instant::now(),
+                events: Mutex::new(EventBuffer {
+                    lines: Vec::new(),
+                    bytes: 0,
+                    truncated: false,
+                }),
+            })),
+        }
     }
 
     pub(crate) fn disabled() -> Self {
@@ -42,26 +48,56 @@ impl SshDiagnostics {
         self.inner.is_some()
     }
 
-    pub(crate) fn record(&self, _message: impl AsRef<str>) {
-        todo!("implement SshDiagnostics::record in step 2/3")
+    pub(crate) fn record(&self, message: impl AsRef<str>) {
+        let Some(state) = self.inner.as_ref() else {
+            return;
+        };
+        let elapsed = state.started.elapsed();
+        push_event(state, elapsed, message.as_ref());
     }
 
     #[cfg(test)]
-    pub(crate) fn record_at(&self, _elapsed: Duration, _message: impl AsRef<str>) {
-        todo!("implement SshDiagnostics::record_at in step 2/3")
+    pub(crate) fn record_at(&self, elapsed: Duration, message: impl AsRef<str>) {
+        let Some(state) = self.inner.as_ref() else {
+            return;
+        };
+        push_event(state, elapsed, message.as_ref());
     }
 
     pub(crate) fn render(&self) -> Option<String> {
-        todo!("implement SshDiagnostics::render in step 2/3")
+        let state = self.inner.as_ref()?;
+        let buffer = state.events.lock().expect("SSH diagnostics lock poisoned");
+        let mut output = buffer.lines.join("\n");
+        if buffer.truncated {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(TRUNCATION_MARKER);
+        }
+        Some(output)
     }
 }
 
-#[allow(dead_code)]
+fn push_event(state: &DiagnosticsState, elapsed: Duration, message: &str) {
+    let line = format_elapsed(elapsed, message);
+    let mut buffer = state.events.lock().expect("SSH diagnostics lock poisoned");
+    if buffer.truncated {
+        return;
+    }
+    let separator = usize::from(!buffer.lines.is_empty());
+    let next_bytes = buffer.bytes.saturating_add(separator + line.len());
+    if buffer.lines.len() >= MAX_EVENTS || next_bytes > MAX_BYTES {
+        buffer.truncated = true;
+        return;
+    }
+    buffer.bytes = next_bytes;
+    buffer.lines.push(line);
+}
+
 pub(crate) fn format_elapsed(elapsed: Duration, message: &str) -> String {
     format!("[+{}ms] {message}", elapsed.as_millis())
 }
 
-#[allow(dead_code)]
 pub(crate) fn format_methods(methods: &[MethodKind]) -> String {
     if methods.is_empty() {
         return "none".to_string();
@@ -73,7 +109,6 @@ pub(crate) fn format_methods(methods: &[MethodKind]) -> String {
         .join(", ")
 }
 
-#[allow(dead_code)]
 pub(crate) fn format_fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
