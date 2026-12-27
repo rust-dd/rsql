@@ -13,11 +13,19 @@ pub struct SshTunnel {
     pub local_port: u16,
     shutdown_tx: watch::Sender<bool>,
     accept_loop: Option<tokio::task::JoinHandle<()>>,
+    last_proxy_error: Arc<Mutex<Option<String>>>,
 }
 
 impl SshTunnel {
     pub fn stop(&self) {
         let _ = self.shutdown_tx.send(true);
+    }
+
+    pub(crate) fn last_proxy_error(&self) -> Option<String> {
+        self.last_proxy_error
+            .lock()
+            .expect("SSH proxy error lock poisoned")
+            .clone()
     }
 
     /// Returns once the local listener is closed.
@@ -170,6 +178,8 @@ pub(crate) async fn start_tunnel(
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let remote_host = remote_host.to_string();
     let proxy_diagnostics = diagnostics.clone();
+    let last_proxy_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let proxy_error_slot = Arc::clone(&last_proxy_error);
 
     let accept_loop = tokio::spawn(async move {
         let mut proxies = tokio::task::JoinSet::new();
@@ -184,8 +194,9 @@ pub(crate) async fn start_tunnel(
                             let handle = handle.clone();
                             let rh = remote_host.clone();
                             let diag = proxy_diagnostics.clone();
+                            let err_slot = Arc::clone(&proxy_error_slot);
                             proxies.spawn(async move {
-                                if let Err(e) = proxy(local_stream, &handle, &rh, remote_port, &diag).await {
+                                if let Err(e) = proxy(local_stream, &handle, &rh, remote_port, &diag, &err_slot).await {
                                     tracing::error!("SSH proxy error: {}", e);
                                 }
                             });
@@ -206,6 +217,7 @@ pub(crate) async fn start_tunnel(
         local_port,
         shutdown_tx,
         accept_loop: Some(accept_loop),
+        last_proxy_error,
     })
 }
 
@@ -215,6 +227,7 @@ async fn proxy(
     remote_host: &str,
     remote_port: u16,
     diagnostics: &diagnostics::SshDiagnostics,
+    last_proxy_error: &Mutex<Option<String>>,
 ) -> Result<(), String> {
     let channel = handle
         .channel_open_direct_tcpip(remote_host, remote_port as u32, "127.0.0.1", 0)
@@ -225,6 +238,9 @@ async fn proxy(
                 remote_host, remote_port, e
             );
             diagnostics.record(&message);
+            *last_proxy_error
+                .lock()
+                .expect("SSH proxy error lock poisoned") = Some(message.clone());
             message
         })?;
 

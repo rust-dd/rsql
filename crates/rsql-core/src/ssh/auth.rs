@@ -274,8 +274,28 @@ pub(crate) fn default_identity_paths() -> Vec<PathBuf> {
         .collect()
 }
 
+pub(crate) fn expand_key_path(path: &str) -> PathBuf {
+    expand_key_path_with_home(path, dirs::home_dir().as_deref())
+}
+
+fn expand_key_path_with_home(path: &str, home: Option<&std::path::Path>) -> PathBuf {
+    if let Some(home) = home {
+        if path == "~" {
+            return home.to_path_buf();
+        }
+        if let Some(rest) = path.strip_prefix("~/") {
+            return home.join(rest);
+        }
+        #[cfg(windows)]
+        if let Some(rest) = path.strip_prefix(r"~\") {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
 pub(crate) fn load_key(path: &str, passphrase: Option<&str>) -> Result<PrivateKey, keys::Error> {
-    keys::load_secret_key(path, passphrase)
+    keys::load_secret_key(expand_key_path(path), passphrase)
 }
 
 fn key_load_reason(err: &keys::Error, passphrase_given: bool) -> String {
@@ -393,9 +413,10 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
         path: &str,
         passphrase: Option<&str>,
     ) -> Result<bool, AuthError> {
-        let source = path.to_string();
+        let resolved = expand_key_path(path);
+        let source = resolved.to_string_lossy().into_owned();
         let passphrase_given = passphrase.is_some_and(|p| !p.is_empty());
-        let key = match load_key(path, passphrase.filter(|p| !p.is_empty())) {
+        let key = match load_key(&source, passphrase.filter(|p| !p.is_empty())) {
             Ok(key) => key,
             Err(err) => {
                 let reason = key_load_reason(&err, passphrase_given);
@@ -1129,6 +1150,31 @@ mod tests {
         assert_eq!(
             loaded.public_key().fingerprint(HashAlg::Sha256),
             expected.public_key().fingerprint(HashAlg::Sha256)
+        );
+    }
+
+    #[test]
+    fn expand_key_path_expands_tilde_prefix() {
+        let home = Path::new("/Users/tester");
+        assert_eq!(
+            expand_key_path_with_home("~/.ssh/id_rsa", Some(home)),
+            PathBuf::from("/Users/tester/.ssh/id_rsa")
+        );
+        assert_eq!(
+            expand_key_path_with_home("~", Some(home)),
+            PathBuf::from("/Users/tester")
+        );
+        assert_eq!(
+            expand_key_path_with_home("/abs/path/id_rsa", Some(home)),
+            PathBuf::from("/abs/path/id_rsa")
+        );
+        assert_eq!(
+            expand_key_path_with_home("~other/.ssh/id_rsa", Some(home)),
+            PathBuf::from("~other/.ssh/id_rsa")
+        );
+        assert_eq!(
+            expand_key_path_with_home("~/.ssh/id_rsa", None),
+            PathBuf::from("~/.ssh/id_rsa")
         );
     }
 
