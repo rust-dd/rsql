@@ -43,11 +43,8 @@ impl SshDiagnostics {
         Self::default()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn is_enabled(&self) -> bool {
-        self.inner.is_some()
-    }
-
+    /// Appends a line with the time since the collector was created. A
+    /// disabled collector drops the message.
     pub(crate) fn record(&self, message: impl AsRef<str>) {
         let Some(state) = self.inner.as_ref() else {
             return;
@@ -122,7 +119,6 @@ mod tests {
     #[test]
     fn disabled_diagnostics_render_none_and_do_no_retention() {
         let diag = SshDiagnostics::disabled();
-        assert!(!diag.is_enabled());
         diag.record("should not be stored");
         assert_eq!(diag.render(), None);
     }
