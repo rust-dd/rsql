@@ -645,6 +645,43 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
         Ok(false)
     }
 
+    async fn try_password(&mut self, password: &str) -> Result<bool, AuthError> {
+        self.diagnostics.record("Password authentication attempted");
+        match self
+            .session
+            .authenticate_password(self.user, password)
+            .await
+        {
+            Ok(AuthResult::Success) => {
+                self.diagnostics.record("Password authentication accepted");
+                Ok(true)
+            }
+            Ok(AuthResult::Failure {
+                remaining_methods,
+                partial_success,
+            }) => {
+                let details = record_rejection_details(partial_success, &remaining_methods);
+                self.diagnostics
+                    .record(format!("Password rejected{details}"));
+                self.last_remaining = Some(remaining_methods.clone());
+                self.attempts.push(AuthAttempt::PasswordRejected {
+                    partial_success,
+                    remaining_methods,
+                });
+                Ok(false)
+            }
+            Err(err) => {
+                self.attempts.push(AuthAttempt::TransportError {
+                    stage: "password".into(),
+                    reason: err.to_string(),
+                });
+                self.diagnostics
+                    .record(format!("Password session error: {err}"));
+                Err(build_auth_error(&self.attempts, false))
+            }
+        }
+    }
+
     async fn try_keyboard_interactive(&mut self, password: &str) -> Result<bool, AuthError> {
         self.diagnostics
             .record("Keyboard-interactive authentication attempted");
@@ -760,24 +797,35 @@ pub(crate) async fn authenticate<S: AuthSession>(
         }
     }
 
-    let tried_before_agent = runner.tracker.tried;
+    // The key path and the password are the only credentials the user typed,
+    // so they go out before any key RSQL found on its own. A server that limits
+    // failed attempts then sees them first.
+    if let Some(password) = password {
+        credential_tried = true;
+        if remaining_allows(runner.last_remaining.as_ref(), MethodKind::Password)
+            && runner.try_password(password).await?
+        {
+            return Ok(());
+        }
+        if remaining_allows(
+            runner.last_remaining.as_ref(),
+            MethodKind::KeyboardInteractive,
+        ) && runner.try_keyboard_interactive(password).await?
+        {
+            return Ok(());
+        }
+    }
+
     if runner.try_agent_keys().await? {
         return Ok(());
     }
-    if runner.tracker.tried > tried_before_agent {
-        credential_tried = true;
-    }
 
     if explicit_key.is_none() {
-        let tried_before_defaults = runner.tracker.tried;
         for path in request.default_identity_paths {
             let path_str = path.to_string_lossy();
             if runner.try_file_key(&path_str, password).await? {
                 return Ok(());
             }
-        }
-        if runner.tracker.tried > tried_before_defaults {
-            credential_tried = true;
         }
     }
 
@@ -788,61 +836,9 @@ pub(crate) async fn authenticate<S: AuthSession>(
         ));
     }
 
-    if let Some(password) = password {
-        if remaining_allows(runner.last_remaining.as_ref(), MethodKind::Password) {
-            credential_tried = true;
-            runner
-                .diagnostics
-                .record("Password authentication attempted");
-            match runner
-                .session
-                .authenticate_password(runner.user, password)
-                .await
-            {
-                Ok(AuthResult::Success) => {
-                    runner
-                        .diagnostics
-                        .record("Password authentication accepted");
-                    return Ok(());
-                }
-                Ok(AuthResult::Failure {
-                    remaining_methods,
-                    partial_success,
-                }) => {
-                    let details = record_rejection_details(partial_success, &remaining_methods);
-                    runner
-                        .diagnostics
-                        .record(format!("Password rejected{details}"));
-                    runner.last_remaining = Some(remaining_methods.clone());
-                    runner.attempts.push(AuthAttempt::PasswordRejected {
-                        partial_success,
-                        remaining_methods,
-                    });
-                }
-                Err(err) => {
-                    runner.attempts.push(AuthAttempt::TransportError {
-                        stage: "password".into(),
-                        reason: err.to_string(),
-                    });
-                    runner
-                        .diagnostics
-                        .record(format!("Password session error: {err}"));
-                    return Err(build_auth_error(&runner.attempts, false));
-                }
-            }
-        }
-
-        if remaining_allows(
-            runner.last_remaining.as_ref(),
-            MethodKind::KeyboardInteractive,
-        ) {
-            credential_tried = true;
-            if runner.try_keyboard_interactive(password).await? {
-                return Ok(());
-            }
-        }
-    }
-
+    // A key that RSQL offered counts as a credential even though the user did
+    // not type it.
+    credential_tried |= runner.tracker.tried > 0;
     runner.diagnostics.record("Authentication failed");
     Err(build_auth_error(&runner.attempts, !credential_tried))
 }
@@ -1303,7 +1299,6 @@ mod tests {
                     hash_alg: None,
                     direct: false,
                 },
-                RecordedCall::AgentList,
                 RecordedCall::Password,
             ]
         );
@@ -1498,7 +1493,7 @@ mod tests {
         let defaults = [id_ed25519_path, id_ecdsa_path];
         let request = AuthRequest {
             user: "ubuntu",
-            password: Some("unused-password"),
+            password: None,
             key_path: None,
             default_identity_paths: &defaults,
         };
@@ -1519,7 +1514,66 @@ mod tests {
                 },
             ]
         );
-        assert!(!diag.render().unwrap().contains("unused-password"));
+    }
+
+    #[tokio::test]
+    async fn password_is_tried_before_default_identities() {
+        let dir = TempDir::new().unwrap();
+        let (default_path, default_key) = write_ed25519_key(&dir, "id_ed25519");
+        let fp = FakeAuthSession::fingerprint_of(default_key.public_key());
+        let defaults = [default_path];
+
+        // The password is what the user typed, so it goes out before any key
+        // that RSQL found on its own.
+        let mut session = FakeAuthSession::default();
+        session
+            .pubkey_results
+            .push_back(Ok(FakeAuthSession::failure(
+                &[MethodKind::PublicKey],
+                false,
+            )));
+        session.password_results.push_back(Ok(AuthResult::Success));
+        let request = AuthRequest {
+            user: "ubuntu",
+            password: Some("typed-password"),
+            key_path: None,
+            default_identity_paths: &defaults,
+        };
+        authenticate(&mut session, &request, &SshDiagnostics::disabled())
+            .await
+            .expect("password should succeed");
+        assert_eq!(session.calls, vec![RecordedCall::Password]);
+
+        // A rejected password hands over to the keys RSQL found.
+        let mut session = FakeAuthSession::default();
+        session
+            .password_results
+            .push_back(Ok(FakeAuthSession::failure(
+                &[MethodKind::PublicKey],
+                false,
+            )));
+        session.pubkey_results.push_back(Ok(AuthResult::Success));
+        let request = AuthRequest {
+            user: "ubuntu",
+            password: Some("typed-password"),
+            key_path: None,
+            default_identity_paths: &defaults,
+        };
+        authenticate(&mut session, &request, &SshDiagnostics::disabled())
+            .await
+            .expect("default key should succeed after a rejected password");
+        assert_eq!(
+            session.calls,
+            vec![
+                RecordedCall::Password,
+                RecordedCall::AgentList,
+                RecordedCall::PublicKey {
+                    fingerprint: fp,
+                    hash_alg: None,
+                    direct: false,
+                },
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1652,7 +1706,6 @@ mod tests {
         assert_eq!(
             session.calls,
             vec![
-                RecordedCall::AgentList,
                 RecordedCall::Password,
                 RecordedCall::KeyboardInteractiveStart,
                 RecordedCall::KeyboardInteractiveRespond { count: 1 },
