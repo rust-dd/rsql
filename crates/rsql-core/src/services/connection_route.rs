@@ -4,8 +4,11 @@ use libsql::Connection;
 use rsql_driver::driver::{Driver, Target};
 
 use crate::error::Error;
+use crate::ssh::diagnostics::SshDiagnostics;
 use crate::ssh::host_keys::{self, HostKeyApprovals};
 use crate::ssh::{self, SshConnection, SshTunnel, TunnelError};
+
+use super::ConnectionTestOutcome;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -42,6 +45,7 @@ pub(crate) async fn open_route(
     approvals: &HostKeyApprovals,
     mut target: Target,
     ssh: Option<&SshTarget>,
+    diagnostics: &SshDiagnostics,
 ) -> Result<(Target, Option<SshTunnel>), Error> {
     let Some(ssh) = ssh else {
         return Ok((target, None));
@@ -56,7 +60,8 @@ pub(crate) async fn open_route(
         key_path: ssh.key_path.as_deref(),
         expected_fingerprint: expected.clone(),
     };
-    let tunnel = match ssh::start_tunnel(&connection, &target.host, target.port).await {
+    let tunnel = match ssh::start_tunnel(&connection, &target.host, target.port, diagnostics).await
+    {
         Ok(tunnel) => tunnel,
         Err(TunnelError::HostKey(fingerprint)) => {
             let challenge = approvals
@@ -79,8 +84,9 @@ pub(crate) async fn test_connection(
     driver: &dyn Driver,
     target: Target,
     ssh: Option<&SshTarget>,
+    diagnostics: &SshDiagnostics,
 ) -> Result<String, Error> {
-    let (target, tunnel) = open_route(local_db, approvals, target, ssh).await?;
+    let (target, tunnel) = open_route(local_db, approvals, target, ssh, diagnostics).await?;
     let version = tokio::time::timeout(TEST_TIMEOUT, driver.test(target))
         .await
         .unwrap_or_else(|_| Err(Error::ConnectionFailed("Connection test timed out".into())));
@@ -88,4 +94,106 @@ pub(crate) async fn test_connection(
         tunnel.close().await;
     }
     version
+}
+
+pub(crate) fn finish_outcome(
+    result: Result<String, Error>,
+    diagnostics: &SshDiagnostics,
+) -> ConnectionTestOutcome {
+    ConnectionTestOutcome {
+        result,
+        ssh_log: diagnostics.render(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_target_preserves_key_path_when_password_is_empty() {
+        let params = vec![
+            "bastion.example.com".to_string(),
+            String::new(),
+            "ubuntu".to_string(),
+            String::new(),
+            "/home/ubuntu/.ssh/id_ed25519".to_string(),
+        ];
+
+        let target = SshTarget::from_params(&params).expect("ssh target should be built");
+        assert_eq!(target.host, "bastion.example.com");
+        assert_eq!(target.port, 22);
+        assert_eq!(target.user, "ubuntu");
+        assert_eq!(target.password, None);
+        assert_eq!(
+            target.key_path.as_deref(),
+            Some("/home/ubuntu/.ssh/id_ed25519")
+        );
+    }
+
+    #[test]
+    fn ssh_target_returns_none_without_host() {
+        let params = vec![
+            String::new(),
+            "2222".to_string(),
+            "ubuntu".to_string(),
+            "secret".to_string(),
+            "/home/ubuntu/.ssh/id_ed25519".to_string(),
+        ];
+        assert!(SshTarget::from_params(&params).is_none());
+        assert!(SshTarget::from_params(&[]).is_none());
+    }
+
+    #[test]
+    fn test_outcome_contains_log_on_success_error_and_host_key_challenge() {
+        let ok_diag = SshDiagnostics::enabled();
+        ok_diag.record("SSH connect to example.com:22 as ubuntu");
+        let ok_outcome = finish_outcome(Ok("PostgreSQL 17".into()), &ok_diag);
+        assert!(ok_outcome.result.is_ok());
+        assert!(
+            ok_outcome
+                .ssh_log
+                .as_deref()
+                .is_some_and(|log| log.contains("SSH connect to example.com:22"))
+        );
+
+        let err_diag = SshDiagnostics::enabled();
+        err_diag.record("Authentication failed");
+        let err_outcome = finish_outcome(
+            Err(Error::ConnectionFailed("SSH authentication failed".into())),
+            &err_diag,
+        );
+        assert!(matches!(
+            err_outcome.result,
+            Err(Error::ConnectionFailed(_))
+        ));
+        assert!(
+            err_outcome
+                .ssh_log
+                .as_deref()
+                .is_some_and(|log| log.contains("Authentication failed"))
+        );
+
+        let challenge_diag = SshDiagnostics::enabled();
+        challenge_diag.record("Host key rejected: SHA256:abc");
+        let challenge_outcome = finish_outcome(
+            Err(Error::ConnectionFailed("SSH_HOST_KEY:{}".into())),
+            &challenge_diag,
+        );
+        assert!(matches!(
+            challenge_outcome.result,
+            Err(Error::ConnectionFailed(msg)) if msg.starts_with("SSH_HOST_KEY:")
+        ));
+        assert!(
+            challenge_outcome
+                .ssh_log
+                .as_deref()
+                .is_some_and(|log| log.contains("Host key rejected: SHA256:abc"))
+        );
+
+        let disabled_diag = SshDiagnostics::disabled();
+        disabled_diag.record("should not be retained");
+        let disabled_outcome = finish_outcome(Ok("PostgreSQL 17".into()), &disabled_diag);
+        assert_eq!(disabled_outcome.ssh_log, None);
+    }
 }

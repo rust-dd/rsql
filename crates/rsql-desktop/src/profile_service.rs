@@ -125,8 +125,9 @@ impl ConnectionProfile {
     pub async fn test(&self, services: &ApplicationServices) -> Result<String, String> {
         self.check_route()?;
         services
-            .test_connection(&self.driver, self.database_key(), self.ssh())
+            .test_connection(&self.driver, self.database_key(), self.ssh(), false)
             .await
+            .result
             .map_err(|e| e.to_string())
     }
 

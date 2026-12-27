@@ -25,7 +25,6 @@ struct EventBuffer {
     truncated: bool,
 }
 
-#[allow(dead_code)]
 impl SshDiagnostics {
     pub(crate) fn enabled() -> Self {
         Self {
@@ -44,6 +43,7 @@ impl SshDiagnostics {
         Self::default()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn is_enabled(&self) -> bool {
         self.inner.is_some()
     }
