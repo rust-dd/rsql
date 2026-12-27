@@ -21,20 +21,13 @@ pub(crate) struct AuthRequest<'a> {
     pub default_identity_paths: &'a [PathBuf],
 }
 
-#[derive(Debug)]
-#[allow(dead_code)]
-pub(crate) struct AuthError {
-    pub message: String,
-    pub attempts: Vec<AuthAttempt>,
-}
+/// Why SSH authentication failed, as one sentence per attempted method.
+pub(crate) type AuthError = String;
 
+/// One method that did not get the user in. Every field is read when the
+/// failure message is assembled.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) enum AuthAttempt {
-    KeyLoaded {
-        source: String,
-        fingerprint: String,
-    },
     KeyUnusable {
         source: String,
         reason: String,
@@ -45,7 +38,6 @@ pub(crate) enum AuthAttempt {
     },
     KeyRejected {
         source: String,
-        fingerprint: String,
         direct: bool,
         partial_success: bool,
         remaining_methods: MethodSet,
@@ -462,10 +454,6 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
             .await?;
         self.tracker.tried += 1;
         let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-        self.attempts.push(AuthAttempt::KeyLoaded {
-            source: source.clone(),
-            fingerprint: fingerprint.clone(),
-        });
         self.diagnostics
             .record(format!("Public key attempt: {source} ({fingerprint})"));
 
@@ -491,7 +479,6 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
                 self.last_remaining = Some(remaining_methods.clone());
                 self.attempts.push(AuthAttempt::KeyRejected {
                     source: source.clone(),
-                    fingerprint: fingerprint.clone(),
                     direct: false,
                     partial_success,
                     remaining_methods,
@@ -523,7 +510,6 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
                             self.last_remaining = Some(remaining_methods.clone());
                             self.attempts.push(AuthAttempt::KeyRejected {
                                 source,
-                                fingerprint,
                                 direct: true,
                                 partial_success,
                                 remaining_methods,
@@ -614,7 +600,6 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
                     self.last_remaining = Some(remaining_methods.clone());
                     self.attempts.push(AuthAttempt::KeyRejected {
                         source: format!("agent key {fingerprint}"),
-                        fingerprint,
                         direct: false,
                         partial_success,
                         remaining_methods,
@@ -842,66 +827,65 @@ pub(crate) async fn authenticate<S: AuthSession>(
     Err(build_auth_error(&runner.attempts, !credential_tried))
 }
 
-fn summarize_attempt(attempt: &AuthAttempt) -> Option<String> {
+/// One clause of the failure message for `attempt`.
+fn summarize_attempt(attempt: &AuthAttempt) -> String {
     match attempt {
-        AuthAttempt::KeyLoaded { .. } => None,
         AuthAttempt::KeyUnusable { source, reason } => {
-            Some(format!("key {source}: unusable ({reason})"))
+            format!("key {source}: unusable ({reason})")
         }
         AuthAttempt::KeySkipped { source, reason } => {
-            Some(format!("key {source}: skipped ({reason})"))
+            format!("key {source}: skipped ({reason})")
         }
         AuthAttempt::KeyRejected {
             source,
             direct,
             partial_success,
             remaining_methods,
-            ..
         } => {
             let mode = if *direct { " (direct-signed)" } else { "" };
             let details = record_rejection_details(*partial_success, remaining_methods);
-            Some(format!("key {source}{mode}: rejected{details}"))
+            format!("key {source}{mode}: rejected{details}")
         }
-        AuthAttempt::AgentUnavailable { reason } => Some(format!("agent: unavailable ({reason})")),
+        AuthAttempt::AgentUnavailable { reason } => format!("agent: unavailable ({reason})"),
         AuthAttempt::AgentSignFailed {
             fingerprint,
             reason,
-        } => Some(format!(
-            "agent key {fingerprint}: signing failed ({reason})"
-        )),
+        } => format!("agent key {fingerprint}: signing failed ({reason})"),
         AuthAttempt::PasswordRejected {
             partial_success,
             remaining_methods,
         } => {
             let details = record_rejection_details(*partial_success, remaining_methods);
-            Some(format!("password: rejected{details}"))
+            format!("password: rejected{details}")
         }
         AuthAttempt::KeyboardInteractiveSkipped { reason } => {
-            Some(format!("keyboard-interactive: skipped ({reason})"))
+            format!("keyboard-interactive: skipped ({reason})")
         }
         AuthAttempt::KeyboardInteractiveRejected {
             partial_success,
             remaining_methods,
         } => {
             let details = record_rejection_details(*partial_success, remaining_methods);
-            Some(format!("keyboard-interactive: rejected{details}"))
+            format!("keyboard-interactive: rejected{details}")
         }
-        AuthAttempt::KeyboardInteractiveRoundLimit { max_rounds } => Some(format!(
-            "keyboard-interactive: stopped after {max_rounds} rounds"
-        )),
+        AuthAttempt::KeyboardInteractiveRoundLimit { max_rounds } => {
+            format!("keyboard-interactive: stopped after {max_rounds} rounds")
+        }
         AuthAttempt::TransportError { stage, reason } => {
-            Some(format!("{stage}: session error ({reason})"))
+            format!("{stage}: session error ({reason})")
         }
     }
 }
 
+/// The error shown when no method got the user in. With `no_credentials`
+/// nothing was available to try; otherwise one clause per attempted method.
 fn build_auth_error(attempts: &[AuthAttempt], no_credentials: bool) -> AuthError {
-    let message = if no_credentials {
+    if no_credentials {
         "SSH authentication failed: no authentication method succeeded (no key file, agent identity, default identity, or password available). Enable Debug SSH session and run Test Connection for details.".to_string()
     } else {
         let details = attempts
             .iter()
-            .filter_map(summarize_attempt)
+            .map(summarize_attempt)
             .collect::<Vec<_>>()
             .join("; ");
         if details.is_empty() {
@@ -909,16 +893,7 @@ fn build_auth_error(attempts: &[AuthAttempt], no_credentials: bool) -> AuthError
         } else {
             format!("SSH authentication failed: {details}")
         }
-    };
-    AuthError {
-        message,
-        attempts: attempts.to_vec(),
     }
-}
-
-#[allow(dead_code)]
-fn method_set(methods: &[MethodKind]) -> MethodSet {
-    MethodSet::from(methods)
 }
 
 #[cfg(test)]
@@ -934,6 +909,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    fn method_set(methods: &[MethodKind]) -> MethodSet {
+        MethodSet::from(methods)
+    }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum RecordedCall {
@@ -1627,7 +1606,7 @@ mod tests {
             })
             .count();
         assert_eq!(key_attempts, 1, "duplicate key must only be attempted once");
-        assert!(!err.message.is_empty());
+        assert!(!err.is_empty());
     }
 
     #[tokio::test]
@@ -1756,13 +1735,9 @@ mod tests {
                 .iter()
                 .any(|call| matches!(call, RecordedCall::KeyboardInteractiveRespond { .. }))
         );
-        assert!(!err.message.contains(secret_password));
+        assert!(!err.contains(secret_password));
         assert!(!diag.render().unwrap().contains(secret_password));
-        assert!(
-            err.attempts
-                .iter()
-                .any(|attempt| matches!(attempt, AuthAttempt::KeyboardInteractiveSkipped { .. }))
-        );
+        assert!(err.contains("keyboard-interactive: skipped ("), "{err}");
     }
 
     #[tokio::test]
@@ -1805,12 +1780,8 @@ mod tests {
                 .iter()
                 .any(|call| matches!(call, RecordedCall::KeyboardInteractiveRespond { .. }))
         );
-        assert!(
-            err.attempts
-                .iter()
-                .any(|attempt| matches!(attempt, AuthAttempt::KeyboardInteractiveSkipped { .. }))
-        );
-        assert!(!err.message.contains(secret_password));
+        assert!(err.contains("keyboard-interactive: skipped ("), "{err}");
+        assert!(!err.contains(secret_password));
         assert!(!diag.render().unwrap().contains(secret_password));
     }
 
@@ -1862,11 +1833,10 @@ mod tests {
             .filter(|call| matches!(call, RecordedCall::KeyboardInteractiveRespond { .. }))
             .count();
         assert_eq!(rounds, MAX_KEYBOARD_INTERACTIVE_ROUNDS);
-        assert!(err.attempts.iter().any(|attempt| matches!(
-            attempt,
-            AuthAttempt::KeyboardInteractiveRoundLimit { max_rounds }
-                if *max_rounds == MAX_KEYBOARD_INTERACTIVE_ROUNDS
-        )));
+        assert!(
+            err.contains("keyboard-interactive: stopped after 8 rounds"),
+            "{err}"
+        );
         assert!(!diag.render().unwrap().contains("pw-secret"));
     }
 
@@ -1921,15 +1891,11 @@ mod tests {
             .expect_err("transport error must abort immediately");
 
         assert!(!session.calls.contains(&RecordedCall::Password));
+        assert!(err.contains(": session error ("), "{err}");
         assert!(
-            err.attempts
-                .iter()
-                .any(|attempt| matches!(attempt, AuthAttempt::TransportError { .. }))
-        );
-        assert!(
-            !err.message.is_empty() && !err.message.contains("should-not-be-tried"),
+            !err.is_empty() && !err.contains("should-not-be-tried"),
             "error should retain history without leaking secret: {}",
-            err.message
+            err
         );
     }
 
@@ -1981,7 +1947,7 @@ mod tests {
         let err = authenticate(&mut session, &request, &diag)
             .await
             .expect_err("all methods exhausted");
-        let msg = err.message.to_lowercase();
+        let msg = err.to_lowercase();
         assert!(msg.contains("id_exhausted"), "missing explicit key: {msg}");
         assert!(msg.contains("agent"), "missing agent outcome: {msg}");
         assert!(msg.contains("password"), "missing password outcome: {msg}");
@@ -1989,7 +1955,7 @@ mod tests {
             msg.contains("keyboard-interactive"),
             "missing keyboard-interactive outcome: {msg}"
         );
-        assert!(!err.message.contains(secret_password));
+        assert!(!err.contains(secret_password));
     }
 
     #[tokio::test]
@@ -2006,7 +1972,7 @@ mod tests {
         let err = authenticate(&mut session, &request, &diag)
             .await
             .expect_err("no credentials should fail");
-        let msg = err.message.to_lowercase();
+        let msg = err.to_lowercase();
         assert!(
             msg.contains("debug"),
             "expected error to direct user to debug logging: {msg}"

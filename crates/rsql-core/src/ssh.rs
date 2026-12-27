@@ -146,7 +146,7 @@ async fn connect_ssh(
     let mut session = auth::RusshAuthSession::new(&mut handle, diagnostics);
     auth::authenticate(&mut session, &request, diagnostics)
         .await
-        .map_err(|err| TunnelError::Connection(err.message))?;
+        .map_err(TunnelError::Connection)?;
     Ok(handle)
 }
 
