@@ -192,11 +192,16 @@ impl AuthSession for RusshAuthSession<'_> {
             Ok(agent) => agent,
             Err(reason) => return AgentKeySource::Unavailable(reason),
         };
+        // An agent without the `session-bind@openssh.com` extension answers
+        // with a failure, and so does one that refuses this session. Either way
+        // its regular keys can still sign, so record it and continue. A key
+        // that needs the binding reports that when signing fails.
         if let Some(binding) = self.handle.agent_session_binding()
             && let Err(err) = agent.bind_session(binding, false).await
         {
-            self.diagnostics
-                .record(format!("SSH agent session binding skipped: {err}"));
+            self.diagnostics.record(format!(
+                "SSH agent session binding unavailable ({err}); continuing"
+            ));
         }
         match agent.request_identities().await {
             Ok(identities) => {
