@@ -21,10 +21,12 @@ impl SshTunnel {
         let _ = self.shutdown_tx.send(true);
     }
 
+    /// The most recent forwarding failure, or `None` when none was recorded.
+    /// A poisoned lock still holds that value, so read it rather than panic.
     pub(crate) fn last_proxy_error(&self) -> Option<String> {
         self.last_proxy_error
             .lock()
-            .expect("SSH proxy error lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -240,7 +242,7 @@ async fn proxy(
             diagnostics.record(&message);
             *last_proxy_error
                 .lock()
-                .expect("SSH proxy error lock poisoned") = Some(message.clone());
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.clone());
             message
         })?;
 
