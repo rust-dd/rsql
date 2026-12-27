@@ -5,7 +5,7 @@ use std::sync::Arc;
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::{self, HashAlg, PrivateKey, PrivateKeyWithHashAlg};
+use russh::keys::{self, HashAlg, PrivateKeyWithHashAlg};
 use russh::{AgentAuthError, MethodKind, MethodSet};
 
 use super::diagnostics::{SshDiagnostics, format_fingerprint, format_methods};
@@ -278,7 +278,10 @@ pub(crate) fn expand_key_path(path: &str) -> PathBuf {
     expand_key_path_with_home(path, dirs::home_dir().as_deref())
 }
 
+/// Resolves `~` and `~/` against `home`. Other paths are returned as typed,
+/// with surrounding whitespace removed.
 fn expand_key_path_with_home(path: &str, home: Option<&std::path::Path>) -> PathBuf {
+    let path = path.trim();
     if let Some(home) = home {
         if path == "~" {
             return home.to_path_buf();
@@ -292,10 +295,6 @@ fn expand_key_path_with_home(path: &str, home: Option<&std::path::Path>) -> Path
         }
     }
     PathBuf::from(path)
-}
-
-pub(crate) fn load_key(path: &str, passphrase: Option<&str>) -> Result<PrivateKey, keys::Error> {
-    keys::load_secret_key(expand_key_path(path), passphrase)
 }
 
 fn key_load_reason(err: &keys::Error, passphrase_given: bool) -> String {
@@ -424,7 +423,7 @@ impl<'a, S: AuthSession> AuthRunner<'a, S> {
         let resolved = expand_key_path(path);
         let source = resolved.to_string_lossy().into_owned();
         let passphrase_given = passphrase.is_some_and(|p| !p.is_empty());
-        let key = match load_key(&source, passphrase.filter(|p| !p.is_empty())) {
+        let key = match keys::load_secret_key(&source, passphrase.filter(|p| !p.is_empty())) {
             Ok(key) => key,
             Err(err) => {
                 let reason = key_load_reason(&err, passphrase_given);
@@ -931,7 +930,7 @@ mod tests {
     use russh::client::Prompt;
     use russh::keys::pkcs8::encode_pkcs8_encrypted;
     use russh::keys::ssh_key::LineEnding;
-    use russh::keys::{Algorithm, PublicKey};
+    use russh::keys::{Algorithm, PrivateKey, PublicKey};
     use tempfile::TempDir;
 
     use super::*;
@@ -1159,7 +1158,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let (path, expected) = write_ed25519_key(&dir, "id_ed25519");
 
-        let loaded = load_key(key_path_str(&path), None).expect("load unencrypted key");
+        let loaded = keys::load_secret_key(expand_key_path(&format!("{} ", path.display())), None)
+            .expect("load unencrypted key from a path with trailing whitespace");
         assert_eq!(
             loaded.public_key().fingerprint(HashAlg::Sha256),
             expected.public_key().fingerprint(HashAlg::Sha256)
@@ -1188,6 +1188,11 @@ mod tests {
         assert_eq!(
             expand_key_path_with_home("~/.ssh/id_rsa", None),
             PathBuf::from("~/.ssh/id_rsa")
+        );
+        assert_eq!(
+            expand_key_path_with_home(" ~/.ssh/id_rsa \n", Some(home)),
+            PathBuf::from("/Users/tester/.ssh/id_rsa"),
+            "pasted paths keep their surrounding whitespace"
         );
     }
 
