@@ -67,7 +67,7 @@ In edit mode, type `NULL` in any letter case for SQL NULL, or `"NULL"` for liter
 ### Manage connections
 
 - Save and rename connections, paste PostgreSQL connection URLs, and enable SSL.
-- Connect through SSH using an explicit private key file, an SSH agent, default identity files (`~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`), a password, or password-backed keyboard-interactive authentication. The SSH password field also decrypts a passphrase-protected key file. RSQL verifies the server's host key before authenticating.
+- Connect through SSH using an explicit private key file (`~` expands to your home directory), an SSH agent, default identity files (`~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`), a password, or password-backed keyboard-interactive authentication. The SSH password field also decrypts a passphrase-protected key file. RSQL verifies the server's host key before authenticating.
 - To troubleshoot an SSH tunnel:
   1. Enable **SSH Tunnel** and select **Debug SSH session**.
   2. Click **Test Connection**.
