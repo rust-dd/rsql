@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+pub(crate) mod auth;
+pub(crate) mod diagnostics;
 pub(crate) mod host_keys;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
