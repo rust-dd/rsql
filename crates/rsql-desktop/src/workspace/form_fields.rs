@@ -70,7 +70,11 @@ impl Field {
             Self::SshHost => ("connection-ssh-host", "SSH Host", "bastion.example.com"),
             Self::SshPort => ("connection-ssh-port", "SSH Port", "22"),
             Self::SshUser => ("connection-ssh-user", "SSH User", "ubuntu"),
-            Self::SshPassword => ("connection-ssh-password", "SSH Password", "••••••••"),
+            Self::SshPassword => (
+                "connection-ssh-password",
+                "SSH Password / Key Passphrase",
+                "••••••••",
+            ),
             Self::KeyPath => ("connection-ssh-key", "Private Key Path", "~/.ssh/id_rsa"),
         }
     }
@@ -377,56 +381,118 @@ impl Form {
 
     pub(super) fn ssh_field(&self, window: &Window, cx: &Context<Workspace>) -> Div {
         let checked = self.profile.ssh_enabled == "true";
-        let theme = cx.theme();
-        let indicator = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(16.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(if checked { theme.primary } else { theme.border })
-            .bg(if checked { theme.primary } else { theme.input })
-            .when(checked, |indicator| {
-                indicator.child(
-                    Icon::new(IconName::Check)
-                        .size(px(12.))
-                        .text_color(theme.primary_foreground),
-                )
-            });
         let owner = cx.weak_entity();
-        self.ssh_row.capture(
-            div().pt(px(8.)).child(
-                Checkbox::new("connection-ssh")
-                    .accessibility_label("SSH Tunnel")
-                    .track_focus(&self.ssh_focus)
-                    .checked(checked)
-                    .disabled(self.saving)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(4.))
-                    .when(
-                        self.ssh_focus.is_focused(window) && !self.saving,
-                        |checkbox| checkbox.shadow(vec![outline(theme.ring, px(1.))]),
-                    )
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(12.))
-                    .line_height(px(12.))
-                    .child(indicator)
-                    .child("SSH Tunnel")
-                    .on_change(move |next, _, _, cx| {
+        self.ssh_row.capture(div().pt(px(8.)).child(ssh_checkbox(
+            "connection-ssh",
+            "SSH Tunnel",
+            checked,
+            self.saving,
+            &self.ssh_focus,
+            window,
+            cx,
+            move |next, _, cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    if let Some(f) = view.navigation.form.as_mut().filter(|f| !f.saving) {
+                        f.profile.ssh_enabled = (next == CheckboxState::Checked).to_string();
+                        view.invalidate_form(cx);
+                    }
+                });
+            },
+        )))
+    }
+
+    pub(super) fn debug_ssh_field(&self, window: &Window, cx: &Context<Workspace>) -> Div {
+        let checked = self.debug_ssh;
+        let disabled = self.saving || self.job.is_some();
+        let owner = cx.weak_entity();
+        self.debug_ssh_row.capture(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .pt(px(2.))
+                .child(ssh_checkbox(
+                    "connection-ssh-debug",
+                    "Debug SSH session",
+                    checked,
+                    disabled,
+                    &self.debug_ssh_focus,
+                    window,
+                    cx,
+                    move |next, _, cx| {
                         let _ = owner.update(cx, |view, cx| {
-                            if let Some(f) = view.navigation.form.as_mut().filter(|f| !f.saving) {
-                                f.profile.ssh_enabled =
-                                    (next == CheckboxState::Checked).to_string();
+                            if let Some(f) = view
+                                .navigation
+                                .form
+                                .as_mut()
+                                .filter(|f| !f.saving && f.job.is_none())
+                            {
+                                f.debug_ssh = next == CheckboxState::Checked;
                                 view.invalidate_form(cx);
                             }
                         });
-                    }),
-            ),
+                    },
+                ))
+                .child(
+                    div()
+                        .pl(px(24.))
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            "Show SSH connection steps after Test Connection. Passwords are not logged.",
+                        ),
+                ),
         )
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ssh_checkbox(
+    id: &'static str,
+    label: &'static str,
+    checked: bool,
+    disabled: bool,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+    on_change: impl Fn(CheckboxState, &mut Window, &mut App) + 'static,
+) -> Checkbox {
+    let theme = cx.theme();
+    let indicator = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if checked { theme.primary } else { theme.border })
+        .bg(if checked { theme.primary } else { theme.input })
+        .when(checked, |indicator| {
+            indicator.child(
+                Icon::new(IconName::Check)
+                    .size(px(12.))
+                    .text_color(theme.primary_foreground),
+            )
+        });
+    Checkbox::new(id)
+        .accessibility_label(label)
+        .track_focus(focus)
+        .checked(checked)
+        .disabled(disabled)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(4.))
+        .when(focus.is_focused(window) && !disabled, |checkbox| {
+            checkbox.shadow(vec![outline(theme.ring, px(1.))])
+        })
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(12.))
+        .line_height(px(12.))
+        .child(indicator)
+        .child(label)
+        .on_change(move |next, _, w, cx| on_change(next, w, cx))
 }
 
 pub(super) fn outline(color: Hsla, spread_radius: Pixels) -> BoxShadow {

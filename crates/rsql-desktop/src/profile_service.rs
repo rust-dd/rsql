@@ -3,6 +3,21 @@ use rsql_core::{ApplicationServices, storage::project};
 use serde::Deserialize;
 use std::num::NonZeroU16;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteReply {
+    pub result: Result<String, String>,
+    pub ssh_log: Option<String>,
+}
+
+impl RouteReply {
+    pub fn plain(result: Result<String, String>) -> Self {
+        Self {
+            result,
+            ssh_log: None,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Challenge {
@@ -122,13 +137,17 @@ impl ConnectionProfile {
         ]
     }
 
-    pub async fn test(&self, services: &ApplicationServices) -> Result<String, String> {
-        self.check_route()?;
-        services
-            .test_connection(&self.driver, self.database_key(), self.ssh(), false)
-            .await
-            .result
-            .map_err(|e| e.to_string())
+    pub async fn test(&self, services: &ApplicationServices, debug_ssh: bool) -> RouteReply {
+        if let Err(error) = self.check_route() {
+            return RouteReply::plain(Err(error));
+        }
+        let outcome = services
+            .test_connection(&self.driver, self.database_key(), self.ssh(), debug_ssh)
+            .await;
+        RouteReply {
+            result: outcome.result.map_err(|e| e.to_string()),
+            ssh_log: outcome.ssh_log,
+        }
     }
 
     pub async fn save(&self, services: &ApplicationServices) -> Result<(), String> {
@@ -222,5 +241,35 @@ impl Connections {
         self.profiles.retain(|p| p.id != profile.id);
         self.profiles.push(profile);
         sort_profiles(&mut self.profiles);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_error_redacts_database_and_ssh_secrets_from_diagnostics() {
+        let profile = ConnectionProfile {
+            password: "db-secret-pass-987".into(),
+            ssh_password: "ssh-secret-pass-654".into(),
+            ..Default::default()
+        };
+
+        let log = "\
+[+0ms] SSH connect to bastion.example.com:22 as ubuntu\n\
+[+15ms] Host key accepted: SHA256:CnllZf16CnzYv28uZF/RiYZEj+aYpb2qf128YZ5ub2k\n\
+[+20ms] Key /home/ubuntu/.ssh/id_ed25519 rejected (ssh-secret-pass-654)\n\
+[+40ms] Database auth failed for db-secret-pass-987\n\
+[+41ms] Authentication failed";
+
+        let sanitized = profile.safe_error(log.to_string());
+        assert!(!sanitized.contains(&profile.password));
+        assert!(!sanitized.contains(&profile.ssh_password));
+        assert!(sanitized.contains("bastion.example.com:22"));
+        assert!(sanitized.contains("ubuntu"));
+        assert!(sanitized.contains("/home/ubuntu/.ssh/id_ed25519"));
+        assert!(sanitized.contains("SHA256:CnllZf16CnzYv28uZF/RiYZEj+aYpb2qf128YZ5ub2k"));
+        assert!(sanitized.contains("Authentication failed"));
     }
 }
