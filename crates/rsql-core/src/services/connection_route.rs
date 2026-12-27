@@ -90,10 +90,30 @@ pub(crate) async fn test_connection(
     let version = tokio::time::timeout(TEST_TIMEOUT, driver.test(target))
         .await
         .unwrap_or_else(|_| Err(Error::ConnectionFailed("Connection test timed out".into())));
-    if let Some(tunnel) = tunnel {
+    let proxy_error = if let Some(tunnel) = tunnel {
+        let error = tunnel.last_proxy_error();
         tunnel.close().await;
+        error
+    } else {
+        None
+    };
+    merge_proxy_error(version, proxy_error)
+}
+
+fn merge_proxy_error(
+    result: Result<String, Error>,
+    proxy_error: Option<String>,
+) -> Result<String, Error> {
+    match (result, proxy_error) {
+        (Err(error), Some(proxy_error)) => {
+            let detail = match error {
+                Error::ConnectionFailed(inner) => inner,
+                other => other.to_string(),
+            };
+            Err(Error::ConnectionFailed(format!("{proxy_error} ({detail})")))
+        }
+        (result, _) => result,
     }
-    version
 }
 
 pub(crate) fn finish_outcome(
@@ -195,5 +215,36 @@ mod tests {
         disabled_diag.record("should not be retained");
         let disabled_outcome = finish_outcome(Ok("PostgreSQL 17".into()), &disabled_diag);
         assert_eq!(disabled_outcome.ssh_log, None);
+    }
+
+    #[test]
+    fn test_error_includes_tunnel_proxy_error_when_present() {
+        let proxy_err =
+            "SSH direct-tcpip to localhost:5432 failed: Failed to open channel (ConnectFailed)";
+        let err = merge_proxy_error(
+            Err(Error::ConnectionFailed("Connection closed".into())),
+            Some(proxy_err.into()),
+        )
+        .expect_err("should remain an error");
+        let text = err.to_string();
+        assert!(text.contains(proxy_err), "missing proxy error: {text}");
+        assert!(
+            text.contains("Connection closed"),
+            "missing driver error: {text}"
+        );
+
+        let plain_err = merge_proxy_error(
+            Err(Error::ConnectionFailed("Authentication failed".into())),
+            None,
+        )
+        .expect_err("should remain an error");
+        assert_eq!(
+            plain_err.to_string(),
+            "Connection failed: Authentication failed"
+        );
+
+        let ok = merge_proxy_error(Ok("PostgreSQL 17".into()), Some(proxy_err.into()))
+            .expect("success must stay success");
+        assert_eq!(ok, "PostgreSQL 17");
     }
 }
