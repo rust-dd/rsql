@@ -1,7 +1,13 @@
 use crate::connection::{ConnectionProfile, Connections, sort_profiles};
+use percent_encoding::{CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode};
+
+/// The characters a URL password keeps readable: only controls and spaces are
+/// escaped, so a space appears as `%20`.
+const URL_ESCAPED: &percent_encoding::AsciiSet = &CONTROLS.add(b' ');
 use rsql_core::{ApplicationServices, storage::project};
 use serde::Deserialize;
 use std::num::NonZeroU16;
+use url::form_urlencoded::byte_serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteReply {
@@ -97,11 +103,21 @@ impl ConnectionProfile {
         Ok(())
     }
 
+    /// Replaces both passwords, including the spellings a URL or form encoder
+    /// writes them in, so a connection string in an error cannot leak them.
     pub fn safe_error(&self, message: String) -> String {
         [&self.password, &self.ssh_password]
             .into_iter()
             .filter(|secret| !secret.is_empty())
-            .fold(message, |text, secret| text.replace(secret, "••••"))
+            .flat_map(|secret| {
+                [
+                    secret.to_owned(),
+                    utf8_percent_encode(secret, URL_ESCAPED).to_string(),
+                    utf8_percent_encode(secret, NON_ALPHANUMERIC).to_string(),
+                    byte_serialize(secret.as_bytes()).collect(),
+                ]
+            })
+            .fold(message, |text, form| text.replace(&form, "••••"))
     }
 
     pub fn clone_database(&self, database: &str) -> Self {
@@ -247,6 +263,23 @@ impl Connections {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_error_redacts_encoded_secrets() {
+        let profile = ConnectionProfile {
+            ssh_password: "Pass Word/1".into(),
+            ..Default::default()
+        };
+        for encoded in ["Pass%20Word%2F1", "Pass+Word%2F1", "Pass%20Word/1"] {
+            let message = format!("connect postgresql://ubuntu:{encoded}@db.internal/app failed");
+            let sanitized = profile.safe_error(message);
+            assert!(
+                !sanitized.contains(encoded),
+                "encoded secret {encoded} survived: {sanitized}"
+            );
+            assert!(sanitized.contains("••••"));
+        }
+    }
 
     #[test]
     fn safe_error_redacts_database_and_ssh_secrets_from_diagnostics() {
