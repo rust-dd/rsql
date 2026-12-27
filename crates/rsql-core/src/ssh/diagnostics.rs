@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use russh::MethodKind;
@@ -66,7 +66,9 @@ impl SshDiagnostics {
 
     pub(crate) fn render(&self) -> Option<String> {
         let state = self.inner.as_ref()?;
-        let buffer = state.events.lock().expect("SSH diagnostics lock poisoned");
+        // A panic elsewhere in the process can poison the lock; the lines it
+        // guards are still valid, so recover them instead of panicking too.
+        let buffer = state.events.lock().unwrap_or_else(PoisonError::into_inner);
         let mut output = buffer.lines.join("\n");
         if buffer.truncated {
             if !output.is_empty() {
@@ -80,7 +82,7 @@ impl SshDiagnostics {
 
 fn push_event(state: &DiagnosticsState, elapsed: Duration, message: &str) {
     let line = format_elapsed(elapsed, message);
-    let mut buffer = state.events.lock().expect("SSH diagnostics lock poisoned");
+    let mut buffer = state.events.lock().unwrap_or_else(PoisonError::into_inner);
     if buffer.truncated {
         return;
     }
@@ -189,6 +191,22 @@ mod tests {
             MAX_BYTES
         );
         assert_eq!(rendered.matches(TRUNCATION_MARKER).count(), 1);
+    }
+
+    #[test]
+    fn diagnostics_recover_from_poisoned_lock() {
+        let diag = SshDiagnostics::enabled();
+        let state = Arc::clone(diag.inner.as_ref().unwrap());
+        let poisoned = Arc::clone(&state);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.events.lock().unwrap();
+            panic!("poison the diagnostics lock");
+        })
+        .join();
+        assert!(state.events.lock().is_err(), "lock should be poisoned");
+
+        diag.record("recorded after poison");
+        assert!(diag.render().unwrap().contains("recorded after poison"));
     }
 
     #[test]
