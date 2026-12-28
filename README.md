@@ -67,7 +67,7 @@ In edit mode, type `NULL` in any letter case for SQL NULL, or `"NULL"` for liter
 ### Manage connections
 
 - Save and rename connections, paste PostgreSQL connection URLs, and enable SSL.
-- Connect through SSH using an explicit private key file (`~` expands to your home directory), an SSH agent, default identity files (`~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`), a password, or password-backed keyboard-interactive authentication. The SSH password field also decrypts a passphrase-protected key file. RSQL verifies the server's host key before authenticating.
+- Connect through SSH using an explicit private key file (`~` expands to your home directory), an SSH agent, default identity files (`~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`), a password, or password-backed keyboard-interactive authentication. The SSH password field also decrypts a passphrase-protected key file; a passphrase that unlocks a key is not sent to the server. RSQL verifies the server's host key before authenticating.
 - To troubleshoot an SSH tunnel:
   1. Enable **SSH Tunnel** and select **Debug SSH session**.
   2. Click **Test Connection**.
@@ -106,7 +106,7 @@ The backend retains at most **1,000,000 rows per result**, within a **256 MiB bu
 
 Saved connections, queries and workspaces live in a local `rsql.db` database. Release builds use the operating system's application data directory; debug builds use the working directory. Open query tabs and editor contents are restored from the same profile directory. Query history is stored in `rsql.db` and can be turned off or cleared.
 
-**Database and SSH passwords are currently stored unencrypted in `rsql.db`.** Treat that file and its backups as sensitive. When older connection records are migrated to stable IDs, RSQL first creates a sibling backup named `rsql.db.<timestamp>.bak`.
+**Database and SSH passwords, including key passphrases, are currently stored unencrypted in `rsql.db`.** Treat that file and its backups as sensitive. When older connection records are migrated to stable IDs, RSQL first creates a sibling backup named `rsql.db.<timestamp>.bak`.
 
 ## Development
 

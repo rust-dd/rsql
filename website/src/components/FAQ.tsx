@@ -25,7 +25,7 @@ const questions = [
   {
     question: "Where does RSQL store my data?",
     answer:
-      "Saved connections, queries, and workspaces stay on your machine. RSQL connects to your database directly and sends no telemetry. Database and SSH passwords are currently stored unencrypted in the local rsql.db file; treat that file and its backups as sensitive.",
+      "Saved connections, queries, and workspaces stay on your machine. RSQL connects to your database directly and sends no telemetry. Database and SSH passwords, including key passphrases, are currently stored unencrypted in the local rsql.db file; treat that file and its backups as sensitive.",
   },
   {
     question: "Can I work with large query results?",
