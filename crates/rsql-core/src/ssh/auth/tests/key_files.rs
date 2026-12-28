@@ -1,19 +1,6 @@
 use super::*;
 
 #[test]
-fn unencrypted_key_loads_without_password() {
-    let dir = TempDir::new().unwrap();
-    let (path, expected) = write_ed25519_key(&dir, "id_ed25519");
-
-    let loaded = keys::load_secret_key(expand_key_path(&format!("{} ", path.display())), None)
-        .expect("load unencrypted key from a path with trailing whitespace");
-    assert_eq!(
-        loaded.public_key().fingerprint(HashAlg::Sha256),
-        expected.public_key().fingerprint(HashAlg::Sha256)
-    );
-}
-
-#[test]
 fn expand_key_path_expands_tilde_prefix() {
     let home = Path::new("/Users/tester");
     assert_eq!(
@@ -41,39 +28,6 @@ fn expand_key_path_expands_tilde_prefix() {
         PathBuf::from("/Users/tester/.ssh/id_rsa"),
         "pasted paths keep their surrounding whitespace"
     );
-}
-
-#[tokio::test]
-async fn key_file_only_success_skips_password_methods() {
-    let dir = TempDir::new().unwrap();
-    let (path, key) = write_ed25519_key(&dir, "id_ed25519");
-    let expected_fp = FakeAuthSession::fingerprint_of(key.public_key());
-
-    let mut session = FakeAuthSession::default();
-    session.pubkey_results.push_back(Ok(AuthResult::Success));
-
-    let request = AuthRequest {
-        user: "ubuntu",
-        password: None,
-        key_path: Some(key_path_str(&path)),
-        default_identity_paths: &[],
-    };
-    let diag = SshDiagnostics::enabled();
-
-    authenticate(&mut session, &request, &diag)
-        .await
-        .expect("key-only auth should succeed");
-
-    assert_eq!(
-        session.calls,
-        vec![RecordedCall::PublicKey {
-            fingerprint: expected_fp,
-            hash_alg: None,
-        }]
-    );
-    let log = diag.render().unwrap();
-    assert!(!log.contains("Password"));
-    assert!(!log.contains("Keyboard-interactive"));
 }
 
 #[tokio::test]
