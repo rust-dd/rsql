@@ -45,9 +45,13 @@ impl Drop for SshTunnel {
     }
 }
 
+/// Why the SSH session ended, set by [`Client`] once it has.
+type DisconnectSlot = Arc<Mutex<Option<String>>>;
+
 pub(super) struct Client {
     expected_fingerprint: Option<String>,
     rejected_key: Arc<Mutex<Option<String>>>,
+    disconnect: DisconnectSlot,
     diagnostics: diagnostics::SshDiagnostics,
 }
 
@@ -98,6 +102,24 @@ impl client::Handler for Client {
             Ok(false)
         }
     }
+
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        let (text, result) = match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => (
+                format!("server closed the connection: {}", info.message),
+                Ok(()),
+            ),
+            client::DisconnectReason::Error(err) => (format!("connection closed: {err}"), Err(err)),
+        };
+        *self
+            .disconnect
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(text);
+        result
+    }
 }
 
 async fn connect_ssh(
@@ -110,9 +132,11 @@ async fn connect_ssh(
     ));
     let config = Arc::new(client::Config::default());
     let rejected_key = Arc::new(Mutex::new(None));
+    let disconnect = DisconnectSlot::default();
     let handler = Client {
         expected_fingerprint: connection.expected_fingerprint.clone(),
         rejected_key: Arc::clone(&rejected_key),
+        disconnect: Arc::clone(&disconnect),
         diagnostics: diagnostics.clone(),
     };
     let mut handle = client::connect(config, (connection.host, connection.port), handler)
@@ -132,7 +156,7 @@ async fn connect_ssh(
     let ssh_user = connection.user;
     let ssh_password = connection.password;
     let ssh_key_path = connection.key_path;
-    let default_identity_paths = if ssh_key_path.is_none_or(str::is_empty) {
+    let default_identity_paths = if ssh_key_path.is_none_or(|path| path.trim().is_empty()) {
         auth::default_identity_paths()
     } else {
         Vec::new()
@@ -143,7 +167,7 @@ async fn connect_ssh(
         key_path: ssh_key_path,
         default_identity_paths: &default_identity_paths,
     };
-    let mut session = auth::RusshAuthSession::new(&mut handle, diagnostics);
+    let mut session = auth::RusshAuthSession::new(&mut handle, &disconnect, diagnostics);
     auth::authenticate(&mut session, &request, diagnostics)
         .await
         .map_err(TunnelError::Connection)?;
