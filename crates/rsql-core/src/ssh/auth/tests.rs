@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use russh::client::{AuthResult, KeyboardInteractiveAuthResponse, Prompt};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::ssh_key::LineEnding;
-use russh::keys::{self, Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
+use russh::keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use russh::{MethodKind, MethodSet};
 use tempfile::TempDir;
 
-use super::keys::{expand_key_path, expand_key_path_with_home};
+use super::keys::expand_key_path_with_home;
 use super::session::{AgentAuthOutcome, AgentKeySource};
 use super::*;
 

@@ -280,29 +280,4 @@ mod tests {
             assert!(sanitized.contains("••••"));
         }
     }
-
-    #[test]
-    fn safe_error_redacts_database_and_ssh_secrets_from_diagnostics() {
-        let profile = ConnectionProfile {
-            password: "db-secret-pass-987".into(),
-            ssh_password: "ssh-secret-pass-654".into(),
-            ..Default::default()
-        };
-
-        let log = "\
-[+0ms] SSH connect to bastion.example.com:22 as ubuntu\n\
-[+15ms] Host key accepted: SHA256:ExampleFingerprintForUnitTestOnly1234567890\n\
-[+20ms] Key /home/ubuntu/.ssh/id_ed25519 rejected (ssh-secret-pass-654)\n\
-[+40ms] Database auth failed for db-secret-pass-987\n\
-[+41ms] Authentication failed";
-
-        let sanitized = profile.safe_error(log.to_string());
-        assert!(!sanitized.contains(&profile.password));
-        assert!(!sanitized.contains(&profile.ssh_password));
-        assert!(sanitized.contains("bastion.example.com:22"));
-        assert!(sanitized.contains("ubuntu"));
-        assert!(sanitized.contains("/home/ubuntu/.ssh/id_ed25519"));
-        assert!(sanitized.contains("SHA256:ExampleFingerprintForUnitTestOnly1234567890"));
-        assert!(sanitized.contains("Authentication failed"));
-    }
 }

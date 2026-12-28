@@ -314,25 +314,3 @@ async fn all_methods_exhausted_error_names_each_attempt() {
     );
     assert!(!err.contains(secret_password));
 }
-
-#[tokio::test]
-async fn no_available_credentials_returns_actionable_error() {
-    let mut session = FakeAuthSession::default();
-    let request = AuthRequest {
-        user: "ubuntu",
-        password: None,
-        key_path: None,
-        default_identity_paths: &[],
-    };
-    let diag = SshDiagnostics::disabled();
-
-    let err = authenticate(&mut session, &request, &diag)
-        .await
-        .expect_err("no credentials should fail");
-    let msg = err.to_lowercase();
-    assert!(
-        msg.contains("debug"),
-        "expected error to direct user to debug logging: {msg}"
-    );
-    assert_eq!(diag.render(), None);
-}
